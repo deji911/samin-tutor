@@ -131,38 +131,23 @@ export type PublicTutor = {
 
 const initialInstructors: PublicTutor[] = [];
 
-const initialApplicants = [
-  {
-    id: "APP-101",
-    name: "Dr. Evelyn Reed",
-    email: "evelyn.reed@oxfordalumni.org",
-    phone: "+44 7922 419283",
-    degree: "PhD Astrophysics • Oxford University",
-    curriculum: "UK GCSE & A-Level 🇬🇧",
-    subjects: ["Physics", "Mathematics"],
-    levels: ["GCSE preparation", "A level preparation"],
-    rate: "£48 / hour",
-    img: "/images/tutor-1.jpg",
-    dbsVerified: true,
-    appliedAt: "Today, 11:20 AM",
-    notes: "Over 6 years tutoring A-Level Physics and Further Maths with a 94% A*/A track record.",
-  },
-  {
-    id: "APP-102",
-    name: "Marcus Vance",
-    email: "m.vance@ucl.ac.uk",
-    phone: "+44 7710 882910",
-    degree: "BSc Computer Science • UCL",
-    curriculum: "UK & International 🇬🇧 🌐",
-    subjects: ["Computer science", "Mathematics"],
-    levels: ["Year 7-11", "GCSE preparation"],
-    rate: "£40 / hour",
-    img: "/images/hero-student.jpg",
-    dbsVerified: true,
-    appliedAt: "Yesterday, 3:45 PM",
-    notes: "Software engineer and seasoned coding tutor for Python, GCSE CS and algebra.",
-  },
-];
+type PendingApplicant = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  degree: string;
+  curriculum: string;
+  subjects: string[];
+  levels: string[];
+  rate: string;
+  img: string;
+  dbsVerified: boolean;
+  appliedAt: string;
+  notes: string;
+};
+
+const initialApplicants: PendingApplicant[] = [];
 
 const stats = [
   { icon: "📚", number: "47+", label: "Free Resources" },
@@ -284,8 +269,9 @@ export default function Home() {
   const [selectedPublicTutor, setSelectedPublicTutor] = useState<PublicTutor | null>(null);
   const [isPublicTutorModalOpen, setIsPublicTutorModalOpen] = useState(false);
 
-  // Applicant queue (tutor applications from public + admin-added)
-  const [applicantsList, setApplicantsList] = useState(initialApplicants);
+  // Applicant queue (live pending tutor applications fetched from backend for admins)
+  const [applicantsList, setApplicantsList] = useState<PendingApplicant[]>(initialApplicants);
+  const [isLoadingApplicants, setIsLoadingApplicants] = useState(false);
   const [selectedApplicantId, setSelectedApplicantId] = useState<string | null>(null);
 
   // Public "Become a Tutor" application modal
@@ -321,6 +307,7 @@ export default function Home() {
   const [isOnboardOpen, setIsOnboardOpen] = useState(false);
   const [isOnboardingSubmitting, setIsOnboardingSubmitting] = useState(false);
   const [onboardSuccess, setOnboardSuccess] = useState(false);
+  const [onboardError, setOnboardError] = useState<string | null>(null);
   const [onboardedTutorName, setOnboardedTutorName] = useState("");
   const [tutorForm, setTutorForm] = useState({
     name: "",
@@ -415,6 +402,67 @@ export default function Home() {
     }
   };
 
+  /* ── Fetch Live Pending Applicants for Admin (GET /api/admin/tutors?per_page=all) ── */
+  const fetchPendingApplicants = useCallback(async () => {
+    if (typeof window === "undefined") return;
+    const token = localStorage.getItem("samin_auth_token");
+    if (!token) return;
+
+    let role = "";
+    try {
+      const u = JSON.parse(localStorage.getItem("samin_user") || "{}");
+      role = u?.role || "";
+    } catch {}
+    if (role !== "admin" && role !== "super_admin") return;
+
+    setIsLoadingApplicants(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const res = await fetch(`${baseUrl}/api/admin/tutors?per_page=all`, {
+        cache: "no-store",
+        headers: {
+          "Cache-Control": "no-cache",
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!res.ok) return;
+
+      const json = await res.json();
+      const list = json.tutors?.data || (Array.isArray(json.tutors) ? json.tutors : []);
+      if (Array.isArray(list)) {
+        const pending: PendingApplicant[] = list
+          .filter((item: any) => (item?.tutor_profile?.approval_status || "pending") === "pending")
+          .map((item: any) => {
+            const profile = item.tutor_profile || {};
+            const photoUrl = profile.profile_photo_url || profile.public_profile_photo_url || item.profile_photo_url || "/images/tutor-1.jpg";
+            return {
+              id: `APP-${item.id}`,
+              name: item.name || "Unnamed Applicant",
+              email: item.email || "",
+              phone: item.phone || "",
+              degree: profile.qualification || "B.Sc.",
+              curriculum: "UK GCSE & A-Level 🇬🇧",
+              subjects: Array.isArray(profile.subjects) && profile.subjects.length > 0 ? profile.subjects : ["Mathematics"],
+              levels: Array.isArray(profile.levels) && profile.levels.length > 0 ? profile.levels : ["Year 1-6"],
+              rate: profile.hourly_rate ? `£${Number(profile.hourly_rate).toFixed(0)} / hour` : "£45 / hour",
+              img: photoUrl,
+              dbsVerified: false,
+              appliedAt: item.created_at
+                ? new Date(item.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+                : "Recent",
+              notes: profile.bio || (profile.years_of_experience ? `Experience: ${profile.years_of_experience}` : ""),
+            };
+          });
+        setApplicantsList(pending);
+      }
+    } catch (err) {
+      console.warn("Could not fetch pending applicants from API:", err);
+    } finally {
+      setIsLoadingApplicants(false);
+    }
+  }, []);
+
   // Restore login session from localStorage & fetch public tutors
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -429,11 +477,14 @@ export default function Home() {
         try {
           const u = JSON.parse(localStorage.getItem("samin_user") || "{}");
           if (u.role) setUserRole(u.role);
+          if (u.role === "admin" || u.role === "super_admin") {
+            fetchPendingApplicants();
+          }
         } catch {}
       }
     }
     fetchPublicTutors();
-  }, [fetchPublicTutors]);
+  }, [fetchPublicTutors, fetchPendingApplicants]);
 
   const handleAdminLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -585,45 +636,116 @@ export default function Home() {
       notes: "Specialist in pure mathematics and step-by-step problem solving for exam excellence.",
     });
     setOnboardSuccess(false);
+    setOnboardError(null);
     setSelectedApplicantId(null);
   };
 
-  const handleOnboardTutorSubmit = (e: React.FormEvent) => {
+  const handleOnboardTutorSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isOnboardingSubmitting) return;
 
     const trimmedName = tutorForm.name.trim();
-    if (!trimmedName) return;
+    const trimmedEmail = tutorForm.email.trim();
+    if (!trimmedName || !trimmedEmail) {
+      setOnboardError("Please provide both full name and contact email.");
+      return;
+    }
 
+    setOnboardError(null);
     setIsOnboardingSubmitting(true);
 
-    const newTutor: PublicTutor = {
-      id: `TUT-${Date.now()}`,
-      name: trimmedName,
-      headline: `${tutorForm.subjects.join(", ")} • ${tutorForm.degree}`,
-      qualification: tutorForm.degree,
-      subjects: tutorForm.subjects,
-      levels: tutorForm.levels,
-      role: `${tutorForm.subjects.join(", ")} • ${tutorForm.degree}`,
-      img: tutorForm.img || "/images/tutor-1.jpg",
-      profile_photo_url: tutorForm.img || null,
-      is_photo_verified: true,
-      isNew: true,
-    };
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+      const baseUrl = getBackendApiUrl();
 
-    setTutorsList((prev) => {
-      if (prev.some((t) => t.name.toLowerCase() === trimmedName.toLowerCase())) {
-        return prev;
+      if (token) {
+        if (selectedApplicantId) {
+          const cleanId = String(selectedApplicantId).replace(/^(APP-|TUT-)/, "");
+          let res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}/onboard`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({}),
+          });
+          if (res.status === 404 || res.status === 405) {
+            res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}/status`, {
+              method: "PATCH",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ status: "approved" }),
+            });
+          }
+          if (!res.ok) {
+            const errData = await res.json().catch(() => null);
+            throw new Error(errData?.message || `Failed to onboard tutor (HTTP ${res.status}).`);
+          }
+        } else {
+          const numericRate = Number(String(tutorForm.rate).replace(/[^0-9.]/g, "")) || undefined;
+          let res = await fetch(`${baseUrl}/api/admin/tutors`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              name: trimmedName,
+              email: trimmedEmail,
+              phone: tutorForm.phone.trim(),
+              qualification: tutorForm.degree,
+              subjects: tutorForm.subjects,
+              levels: tutorForm.levels,
+              hourly_rate: numericRate,
+              bio: tutorForm.notes,
+            }),
+          });
+          if (res.status === 404 || res.status === 405) {
+            res = await fetch(`${baseUrl}/api/admin/tutors/enroll`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                name: trimmedName,
+                email: trimmedEmail,
+                phone: tutorForm.phone.trim(),
+                qualification: tutorForm.degree,
+                subjects: tutorForm.subjects,
+                levels: tutorForm.levels,
+                hourly_rate: numericRate,
+                bio: tutorForm.notes,
+              }),
+            });
+          }
+          if (!res.ok) {
+            const errData = await res.json().catch(() => null);
+            const firstErr = errData?.errors ? (Object.values(errData.errors).flat()[0] as string) : null;
+            throw new Error(firstErr || errData?.message || `Failed to enroll tutor (HTTP ${res.status}).`);
+          }
+        }
       }
-      return [newTutor, ...prev];
-    });
 
-    if (selectedApplicantId) {
-      setApplicantsList((prev) => prev.filter((a) => a.id !== selectedApplicantId));
+      if (selectedApplicantId) {
+        setApplicantsList((prev) => prev.filter((a) => a.id !== selectedApplicantId));
+      }
+      setOnboardedTutorName(trimmedName);
+      setOnboardSuccess(true);
+      await fetchPublicTutors(publicTutorSearch, publicTutorSubject);
+      await fetchPendingApplicants();
+    } catch (err: any) {
+      console.error("Onboard tutor error:", err);
+      setOnboardError(err?.message || "Failed to onboard tutor. Please try again.");
+    } finally {
+      setIsOnboardingSubmitting(false);
     }
-    setOnboardedTutorName(trimmedName);
-    setOnboardSuccess(true);
-    setIsOnboardingSubmitting(false);
   };
 
   const handleApplySubmit = async (e: React.FormEvent) => {
@@ -1404,9 +1526,9 @@ export default function Home() {
                 onChange={(e) => { setPublicTutorSubject(e.target.value); fetchPublicTutors(publicTutorSearch, e.target.value); }}
                 style={{ padding: "0.5rem 0.9rem", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "0.85rem", width: "220px" }}
               />
-              {isAdminLoggedIn && (
+              {isAdminLoggedIn && (userRole === "admin" || userRole === "super_admin") && (
                 <button
-                  onClick={() => { resetOnboardForm(); setIsOnboardOpen(true); }}
+                  onClick={() => { resetOnboardForm(); fetchPendingApplicants(); setIsOnboardOpen(true); }}
                   className="admin-menu-item"
                   style={{ padding: "0.55rem 1.1rem", fontSize: "0.85rem" }}
                   id="instructors-enroll-btn"
@@ -2397,8 +2519,18 @@ export default function Home() {
                 </div>
               ) : (
                 <form onSubmit={handleOnboardTutorSubmit}>
+                  {onboardError && (
+                    <div style={{ background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: "8px", padding: "0.65rem 0.9rem", marginBottom: "1rem", fontSize: "0.83rem", color: "#b91c1c", display: "flex", alignItems: "flex-start", gap: "0.5rem" }}>
+                      <span>⚠️</span><span style={{ flex: 1, lineHeight: 1.4 }}>{onboardError}</span>
+                    </div>
+                  )}
+
                   {/* Applicant Picker */}
-                  {applicantsList.length > 0 && (
+                  {isLoadingApplicants ? (
+                    <div style={{ marginBottom: "1.2rem", background: "#f8fafc", border: "1px solid var(--border)", borderRadius: "8px", padding: "0.9rem 1rem", fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                      Loading pending tutor applicants…
+                    </div>
+                  ) : applicantsList.length > 0 && (
                     <div style={{ marginBottom: "1.2rem", background: "linear-gradient(135deg,#f0fdf9,#e6f7f5)", border: "1px solid var(--teal)", borderRadius: "8px", padding: "0.9rem 1rem" }}>
                       <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--teal-dark)", marginBottom: "0.6rem", display: "flex", alignItems: "center", gap: "0.4rem" }}>
                         <span>📋</span>
