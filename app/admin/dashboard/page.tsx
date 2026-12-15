@@ -1181,7 +1181,7 @@ export default function AdminDashboard() {
       });
       if (res.ok) {
         const stats = await res.json();
-        setTutorStats(stats);
+        setTutorStats((prev) => ({ ...prev, ...stats }));
       }
     } catch (err) {
       console.error("Error fetching tutor stats (/api/admin/tutors/stats):", err);
@@ -1199,7 +1199,7 @@ export default function AdminDashboard() {
       });
       if (res.ok) {
         const stats = await res.json();
-        setStudentStats(stats);
+        setStudentStats((prev) => ({ ...prev, ...stats }));
       }
     } catch (err) {
       console.error("Error fetching student stats (/api/admin/students/stats):", err);
@@ -1226,7 +1226,10 @@ export default function AdminDashboard() {
 
       const json = await res.json();
       if (json.stats) {
-        setTutorStats(json.stats);
+        setTutorStats((prev) => ({ ...prev, ...json.stats }));
+        if (json.stats.public_verified === undefined) {
+          fetchTutorStats();
+        }
       } else {
         fetchTutorStats();
       }
@@ -1581,6 +1584,7 @@ export default function AdminDashboard() {
         setIsVerifyPublicModalOpen(false);
         await openTutorDetail(cleanId);
         fetchTutorsFromApi();
+        fetchTutorStats();
       } else {
         showToast(data?.message || "Failed to update public verification status.");
       }
@@ -1606,7 +1610,7 @@ export default function AdminDashboard() {
 
       const json = await res.json();
       if (json.stats) {
-        setStudentStats(json.stats);
+        setStudentStats((prev) => ({ ...prev, ...json.stats }));
       } else {
         fetchStudentStats();
       }
