@@ -698,10 +698,10 @@ export default function StudentPortalDashboard() {
         const list = Array.isArray(data)
           ? data
           : Array.isArray(data?.conversations)
-          ? data.conversations
-          : Array.isArray(data?.data)
-          ? data.data
-          : [];
+            ? data.conversations
+            : Array.isArray(data?.data)
+              ? data.data
+              : [];
         setConversations(list);
       }
     } catch (err) {
@@ -722,8 +722,8 @@ export default function StudentPortalDashboard() {
         const list = Array.isArray(data?.contacts)
           ? data.contacts
           : Array.isArray(data)
-          ? data
-          : [];
+            ? data
+            : [];
         const resolvedList = list.map((c: any) => {
           let photo = c.profile_photo_url || c.photo || c.tutor_profile?.profile_photo_url || null;
           if (!photo && (String(c.user_id) === "2120" || String(c.id) === "2120" || c.name?.toLowerCase().includes("bamidele"))) {
@@ -753,17 +753,17 @@ export default function StudentPortalDashboard() {
         const list = Array.isArray(data)
           ? data
           : Array.isArray(data?.messages?.data)
-          ? data.messages.data
-          : Array.isArray(data?.messages)
-          ? data.messages
-          : Array.isArray(data?.data)
-          ? data.data
-          : [];
+            ? data.messages.data
+            : Array.isArray(data?.messages)
+              ? data.messages
+              : Array.isArray(data?.data)
+                ? data.data
+                : [];
         setMessages(list);
         fetch(`${baseUrl}/api/chat/conversations/${convId}/read`, {
           method: "PATCH",
           headers: getAuthHeaders(),
-        }).then(() => fetchChatUnreadCount()).catch(() => {});
+        }).then(() => fetchChatUnreadCount()).catch(() => { });
       }
     } catch (err) {
       console.error("fetchMessages error:", err);
@@ -831,13 +831,13 @@ export default function StudentPortalDashboard() {
       prev.map((m) =>
         m.id === messageId
           ? {
-              ...m,
-              is_deleted: true,
-              body: "This message was deleted.",
-              attachment_name: undefined,
-              attachment_url: undefined,
-              deleted_at: new Date().toISOString(),
-            }
+            ...m,
+            is_deleted: true,
+            body: "This message was deleted.",
+            attachment_name: undefined,
+            attachment_url: undefined,
+            deleted_at: new Date().toISOString(),
+          }
           : m
       )
     );
@@ -1016,7 +1016,7 @@ export default function StudentPortalDashboard() {
         method: "POST",
         headers: getAuthHeaders(),
       });
-    } catch {}
+    } catch { }
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -1531,19 +1531,33 @@ export default function StudentPortalDashboard() {
 
             {/* Notifications Envelope */}
             <NotificationEnvelope
-              onActionClick={(actionUrl) => {
-                if (actionUrl.includes("timetable") || actionUrl.includes("schedule")) {
+              onActionClick={(actionUrl, notification) => {
+                const urlLower = (actionUrl || "").toLowerCase();
+                const typeLower = (notification?.type || "").toLowerCase();
+
+                if (urlLower.includes("timetable") || urlLower.includes("schedule") || typeLower.includes("schedule")) {
                   setActiveTab("timetable");
-                } else if (actionUrl.includes("session")) {
+                  fetchTimetable();
+                } else if (urlLower.includes("session") || typeLower.includes("session")) {
                   setActiveTab("sessions");
                   fetchSessions(1);
-                } else if (actionUrl.includes("report")) {
+                } else if (urlLower.includes("report") || typeLower.includes("report")) {
                   setActiveTab("reports");
                   fetchReports(1);
-                } else if (actionUrl.includes("tutor")) {
+                } else if (urlLower.includes("tutor") || typeLower.includes("tutor")) {
                   setActiveTab("tutors");
-                } else if (actionUrl.includes("progress")) {
+                  fetchTutors();
+                } else if (urlLower.includes("progress") || typeLower.includes("progress")) {
                   setActiveTab("progress");
+                  fetchProgress();
+                } else if (urlLower.includes("assignment") || urlLower.includes("homework") || typeLower.includes("assignment")) {
+                  setActiveTab("homework");
+                  fetchAssignments();
+                } else if (urlLower.includes("chat") || urlLower.includes("message") || typeLower.includes("message")) {
+                  setActiveTab("chat");
+                  fetchConversations();
+                } else {
+                  fetchDashboard();
                 }
               }}
             />
@@ -2705,12 +2719,12 @@ export default function StudentPortalDashboard() {
                       const contactList = chatContacts.length > 0
                         ? chatContacts
                         : assignedTutors.map((t) => ({
-                            user_id: t.id,
-                            name: t.name,
-                            subject: t.subject || "Tutor",
-                            has_existing_conversation: false,
-                            conversation_id: null,
-                          }));
+                          user_id: t.id,
+                          name: t.name,
+                          subject: t.subject || "Tutor",
+                          has_existing_conversation: false,
+                          conversation_id: null,
+                        }));
 
                       const tutorItems = contactList.map((contact) => {
                         const matchedConv = conversations.find((c) => {
@@ -2729,10 +2743,10 @@ export default function StudentPortalDashboard() {
                           subtitle: matchedConv?.latest_message?.body
                             ? matchedConv.latest_message.body
                             : matchedConv?.subject
-                            ? matchedConv.subject
-                            : contact.subject
-                            ? `Tutor • ${contact.subject}`
-                            : "Assigned Tutor",
+                              ? matchedConv.subject
+                              : contact.subject
+                                ? `Tutor • ${contact.subject}`
+                                : "Assigned Tutor",
                           unread_count: matchedConv?.unread_count || 0,
                           last_message_at: matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
                         };
@@ -2869,8 +2883,8 @@ export default function StudentPortalDashboard() {
                                   background: (item as any).isAdmin
                                     ? "linear-gradient(135deg,#0284c7,#0369a1)"
                                     : item.hasHistory
-                                    ? "linear-gradient(135deg,#0d9488,#0f766e)"
-                                    : "linear-gradient(135deg,#64748b,#475569)",
+                                      ? "linear-gradient(135deg,#0d9488,#0f766e)"
+                                      : "linear-gradient(135deg,#64748b,#475569)",
                                   color: "#fff",
                                   display: "flex",
                                   alignItems: "center",
@@ -3629,145 +3643,145 @@ export default function StudentPortalDashboard() {
                   Loading your assigned tutors…
                 </div>
               ) : (() => {
-                  const adminContact = adminSupportContact || {
-                    user_id: "admin",
-                    id: "admin",
-                    name: "Admin Support",
-                    role: "admin",
-                    subject: "Platform Support",
-                    has_existing_conversation: conversations.some(
+                const adminContact = adminSupportContact || {
+                  user_id: "admin",
+                  id: "admin",
+                  name: "Admin Support",
+                  role: "admin",
+                  subject: "Platform Support",
+                  has_existing_conversation: conversations.some(
+                    (c) => c.type === "student_admin" || c.other_participants?.some((p) => p.role === "admin")
+                  ),
+                  conversation_id:
+                    conversations.find(
                       (c) => c.type === "student_admin" || c.other_participants?.some((p) => p.role === "admin")
-                    ),
-                    conversation_id:
-                      conversations.find(
-                        (c) => c.type === "student_admin" || c.other_participants?.some((p) => p.role === "admin")
-                      )?.id || null,
-                  };
+                    )?.id || null,
+                };
 
-                  const baseContacts = chatContacts.length > 0
-                    ? chatContacts
-                    : assignedTutors.map((t) => ({
-                        user_id: t.id,
-                        id: t.id,
-                        name: t.name,
-                        subject: t.subject || "Tutor",
-                        has_existing_conversation: false,
-                        conversation_id: null,
-                      }));
+                const baseContacts = chatContacts.length > 0
+                  ? chatContacts
+                  : assignedTutors.map((t) => ({
+                    user_id: t.id,
+                    id: t.id,
+                    name: t.name,
+                    subject: t.subject || "Tutor",
+                    has_existing_conversation: false,
+                    conversation_id: null,
+                  }));
 
-                  const allContacts = [adminContact, ...baseContacts].filter((c) => {
-                    if (!tutorModalSearch.trim()) return true;
-                    const q = tutorModalSearch.toLowerCase();
-                    return (c.name || "").toLowerCase().includes(q) || (c.subject || "").toLowerCase().includes(q);
-                  });
+                const allContacts = [adminContact, ...baseContacts].filter((c) => {
+                  if (!tutorModalSearch.trim()) return true;
+                  const q = tutorModalSearch.toLowerCase();
+                  return (c.name || "").toLowerCase().includes(q) || (c.subject || "").toLowerCase().includes(q);
+                });
 
-                  if (allContacts.length === 0) {
-                    return (
-                      <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#94a3b8" }}>
-                        <Users size={28} style={{ margin: "0 auto 0.5rem", opacity: 0.5 }} />
-                        <p style={{ fontSize: "0.84rem", margin: 0, fontWeight: 600 }}>No tutors found</p>
-                        <span style={{ fontSize: "0.72rem" }}>No assigned tutors match your search</span>
-                      </div>
-                    );
-                  }
+                if (allContacts.length === 0) {
+                  return (
+                    <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#94a3b8" }}>
+                      <Users size={28} style={{ margin: "0 auto 0.5rem", opacity: 0.5 }} />
+                      <p style={{ fontSize: "0.84rem", margin: 0, fontWeight: 600 }}>No tutors found</p>
+                      <span style={{ fontSize: "0.72rem" }}>No assigned tutors match your search</span>
+                    </div>
+                  );
+                }
 
-                  return allContacts.map((contact) => {
-                    const idKey = (contact as any).user_id || (contact as any).id;
-                    const isLaunching = launchingChatId === idKey;
-                    return (
-                      <div
-                        key={idKey}
-                        onClick={() => !isLaunching && handleLaunchTutorChat(contact)}
-                        style={{
+                return allContacts.map((contact) => {
+                  const idKey = (contact as any).user_id || (contact as any).id;
+                  const isLaunching = launchingChatId === idKey;
+                  return (
+                    <div
+                      key={idKey}
+                      onClick={() => !isLaunching && handleLaunchTutorChat(contact)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "0.75rem 1rem",
+                        borderRadius: "10px",
+                        border: "1.5px solid #e2e8f0",
+                        background: "#fff",
+                        cursor: isLaunching ? "wait" : "pointer",
+                        transition: "all 0.15s ease",
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = "#20b2a4";
+                        e.currentTarget.style.background = "#f0fdf9";
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = "#e2e8f0";
+                        e.currentTarget.style.background = "#fff";
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                        <div style={{
+                          width: "38px",
+                          height: "38px",
+                          borderRadius: "50%",
+                          background: (contact as any).role === "admin"
+                            ? "linear-gradient(135deg,#0284c7,#0369a1)"
+                            : "linear-gradient(135deg,#0d9488,#0f766e)",
+                          color: "#fff",
                           display: "flex",
                           alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "0.75rem 1rem",
-                          borderRadius: "10px",
-                          border: "1.5px solid #e2e8f0",
-                          background: "#fff",
-                          cursor: isLaunching ? "wait" : "pointer",
-                          transition: "all 0.15s ease",
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.borderColor = "#20b2a4";
-                          e.currentTarget.style.background = "#f0fdf9";
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.borderColor = "#e2e8f0";
-                          e.currentTarget.style.background = "#fff";
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                          <div style={{
-                            width: "38px",
-                            height: "38px",
-                            borderRadius: "50%",
-                            background: (contact as any).role === "admin"
-                              ? "linear-gradient(135deg,#0284c7,#0369a1)"
-                              : "linear-gradient(135deg,#0d9488,#0f766e)",
-                            color: "#fff",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            fontWeight: 800,
-                            fontSize: "0.9rem",
-                            flexShrink: 0,
-                          }}>
-                            {(contact as any).role === "admin" ? (
-                              <ShieldCheck size={18} />
-                            ) : (
-                              contact.name?.charAt(0) || "T"
+                          justifyContent: "center",
+                          fontWeight: 800,
+                          fontSize: "0.9rem",
+                          flexShrink: 0,
+                        }}>
+                          {(contact as any).role === "admin" ? (
+                            <ShieldCheck size={18} />
+                          ) : (
+                            contact.name?.charAt(0) || "T"
+                          )}
+                        </div>
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                            <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a" }}>
+                              {contact.name}
+                            </span>
+                            {contact.has_existing_conversation && (
+                              <span style={{ fontSize: "0.65rem", background: "#f0fdf4", color: "#16a34a", padding: "0.1rem 0.4rem", borderRadius: "4px", fontWeight: 700 }}>
+                                Active Chat
+                              </span>
                             )}
                           </div>
-                          <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
-                              <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a" }}>
-                                {contact.name}
-                              </span>
-                              {contact.has_existing_conversation && (
-                                <span style={{ fontSize: "0.65rem", background: "#f0fdf4", color: "#16a34a", padding: "0.1rem 0.4rem", borderRadius: "4px", fontWeight: 700 }}>
-                                  Active Chat
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: "0.74rem", color: "#64748b", marginTop: "0.1rem" }}>
-                              {contact.subject ? contact.subject : "Assigned Tutor"}
-                            </div>
+                          <div style={{ fontSize: "0.74rem", color: "#64748b", marginTop: "0.1rem" }}>
+                            {contact.subject ? contact.subject : "Assigned Tutor"}
                           </div>
                         </div>
-
-                        <button
-                          type="button"
-                          disabled={isLaunching}
-                          style={{
-                            background: "#20b2a4",
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: "8px",
-                            padding: "0.4rem 0.85rem",
-                            fontSize: "0.76rem",
-                            fontWeight: 700,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "0.35rem",
-                            cursor: isLaunching ? "wait" : "pointer",
-                            pointerEvents: "none",
-                          }}
-                        >
-                          {isLaunching ? (
-                            "Opening…"
-                          ) : (
-                            <>
-                              <Send size={12} />
-                              <span>Message</span>
-                            </>
-                          )}
-                        </button>
                       </div>
-                    );
-                  });
-                })()}
+
+                      <button
+                        type="button"
+                        disabled={isLaunching}
+                        style={{
+                          background: "#20b2a4",
+                          color: "#fff",
+                          border: "none",
+                          borderRadius: "8px",
+                          padding: "0.4rem 0.85rem",
+                          fontSize: "0.76rem",
+                          fontWeight: 700,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                          cursor: isLaunching ? "wait" : "pointer",
+                          pointerEvents: "none",
+                        }}
+                      >
+                        {isLaunching ? (
+                          "Opening…"
+                        ) : (
+                          <>
+                            <Send size={12} />
+                            <span>Message</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             <div style={{ display: "flex", justifyContent: "flex-end", borderTop: "1px solid #f1f5f9", paddingTop: "0.75rem" }}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -42,22 +42,34 @@ import { QUALIFICATIONS_LIST } from "./constants/qualifications";
 
 const heroSlides = [
   {
-    img: "/images/hero-lecture.jpg",
-    alt: "University lecture hall",
+    img: "/images/samin-website.jpg",
+    alt: "Samin Home Tutors live online learning",
     title: "Taking the lead for education quality",
     sub: "Educating the mind without educating the heart is no education at all.",
   },
   {
-    img: "/images/hero-graduation.jpg",
-    alt: "Graduation ceremony",
+    img: "/images/samin-website1.jpg",
+    alt: "Interactive 1-on-1 online tutoring session",
     title: "Empowering students to reach their full potential",
     sub: "World-class 1-on-1 live online tutoring for GCSE, A-Level, and beyond.",
   },
   {
-    img: "/images/hero-conference.jpg",
-    alt: "Educational conference",
+    img: "/images/samin-website2.jpg",
+    alt: "Dedicated online tutors and student support",
     title: "Access your lessons anytime, anywhere",
     sub: "Expert tutors matched to your child's needs — Canada, USA & UK.",
+  },
+  {
+    img: "/images/samin-website3.jpg",
+    alt: "Student thriving with online tuition",
+    title: "Personalised 1-on-1 learning built around your child",
+    sub: "Warm, supportive live online classes designed to boost confidence and grades.",
+  },
+  {
+    img: "/images/hero-graduation.jpg",
+    alt: "Graduation ceremony",
+    title: "Helping students achieve top exam results",
+    sub: "From school readiness to university admissions — guiding every milestone.",
   },
 ];
 
@@ -261,11 +273,17 @@ export default function Home() {
     notes: "",
   });
 
-  // Public verified tutors state (GET /api/public/tutors)
+  // Public verified tutors state (GET /api/public/tutors & GET /api/public/tutors/search)
   const [tutorsList, setTutorsList] = useState<PublicTutor[]>([]);
   const [isLoadingPublicTutors, setIsLoadingPublicTutors] = useState(true);
   const [publicTutorSearch, setPublicTutorSearch] = useState("");
   const [publicTutorSubject, setPublicTutorSubject] = useState("");
+  const [publicTutorQualification, setPublicTutorQualification] = useState("");
+  const [publicTutorLevel, setPublicTutorLevel] = useState("");
+  const [publicTutorTotal, setPublicTutorTotal] = useState<number | null>(null);
+  const [publicTutorPage, setPublicTutorPage] = useState(1);
+  const [publicTutorLastPage, setPublicTutorLastPage] = useState(1);
+  const tutorSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [selectedPublicTutor, setSelectedPublicTutor] = useState<PublicTutor | null>(null);
   const [isPublicTutorModalOpen, setIsPublicTutorModalOpen] = useState(false);
 
@@ -336,17 +354,40 @@ export default function Home() {
     return "https://online-lesson-backend.onrender.com";
   };
 
-  /* ── Fetch Public Verified Tutors (GET /api/public/tutors) ── */
-  const fetchPublicTutors = useCallback(async (searchQuery = "", subjectFilter = "") => {
+  /* ── Fetch / Search Public Verified Tutors (GET /api/public/tutors & /api/public/tutors/search) ── */
+  const fetchPublicTutors = useCallback(async (opts?: {
+    keyword?: string;
+    subject?: string;
+    qualification?: string;
+    level?: string;
+    page?: number;
+  }) => {
+    const keyword = (opts?.keyword ?? "").trim();
+    const subject = (opts?.subject ?? "").trim();
+    const qualification = (opts?.qualification ?? "").trim();
+    const level = (opts?.level ?? "").trim();
+    const page = opts?.page ?? 1;
+    const isSearching = Boolean(keyword || subject || qualification || level);
+
     setIsLoadingPublicTutors(true);
     try {
       const baseUrl = getBackendApiUrl();
       const params = new URLSearchParams();
-      params.append("per_page", "50");
-      if (searchQuery.trim()) params.append("search", searchQuery.trim());
-      if (subjectFilter.trim()) params.append("subject", subjectFilter.trim());
 
-      const res = await fetch(`${baseUrl}/api/public/tutors?${params.toString()}`, {
+      let endpoint = `${baseUrl}/api/public/tutors`;
+      if (isSearching) {
+        endpoint = `${baseUrl}/api/public/tutors/search`;
+        params.append("per_page", "12");
+        params.append("page", String(page));
+        if (keyword) params.append("keyword", keyword);
+        if (subject) params.append("subject", subject);
+        if (qualification) params.append("qualification", qualification);
+        if (level) params.append("level", level);
+      } else {
+        params.append("per_page", "50");
+      }
+
+      const res = await fetch(`${endpoint}?${params.toString()}`, {
         cache: "no-store",
         headers: {
           "Cache-Control": "no-cache",
@@ -373,6 +414,9 @@ export default function Home() {
             is_photo_verified: Boolean(t.is_photo_verified),
           }));
         setTutorsList(verifiedOnly);
+        setPublicTutorTotal(typeof json.total === "number" ? json.total : verifiedOnly.length);
+        setPublicTutorPage(typeof json.current_page === "number" ? json.current_page : 1);
+        setPublicTutorLastPage(typeof json.last_page === "number" ? json.last_page : 1);
       }
     } catch (err) {
       console.warn("Could not fetch public tutors from API:", err);
@@ -380,6 +424,41 @@ export default function Home() {
       setIsLoadingPublicTutors(false);
     }
   }, []);
+
+  const schedulePublicTutorSearch = (next: {
+    keyword?: string;
+    subject?: string;
+    qualification?: string;
+    level?: string;
+  }) => {
+    if (tutorSearchTimerRef.current) {
+      clearTimeout(tutorSearchTimerRef.current);
+    }
+    tutorSearchTimerRef.current = setTimeout(() => {
+      fetchPublicTutors({ ...next, page: 1 });
+    }, 280);
+  };
+
+  const handleEnrollWithTutor = (tutor: PublicTutor) => {
+    const tutorSubjects = Array.isArray(tutor.subjects) ? tutor.subjects : [];
+    const matchedSubjects = tutorSubjects
+      .map((ts) => availableSubjects.find((as) => as.toLowerCase() === ts.toLowerCase() || (ts.toLowerCase() === "economics" && as.toLowerCase() === "economic")))
+      .filter((s): s is string => Boolean(s));
+
+    const tutorLevels = Array.isArray(tutor.levels) ? tutor.levels : [];
+    const matchedLevel = tutorLevels
+      .map((tl) => availableLevels.find((al) => al.toLowerCase().includes(tl.toLowerCase()) || tl.toLowerCase().includes(al.toLowerCase())))
+      .find((l): l is string => Boolean(l));
+
+    setForm((prev) => ({
+      ...prev,
+      subjects: matchedSubjects.length > 0 ? matchedSubjects : prev.subjects,
+      level: matchedLevel || prev.level,
+      notes: `Preferred Tutor: ${tutor.name}${tutor.qualification ? ` (${tutor.qualification})` : ""}`,
+    }));
+    setIsPublicTutorModalOpen(false);
+    openStudentRegisterModal();
+  };
 
   const openPublicTutorDetail = async (tutor: PublicTutor) => {
     setSelectedPublicTutor(tutor);
@@ -738,7 +817,12 @@ export default function Home() {
       }
       setOnboardedTutorName(trimmedName);
       setOnboardSuccess(true);
-      await fetchPublicTutors(publicTutorSearch, publicTutorSubject);
+      await fetchPublicTutors({
+        keyword: publicTutorSearch,
+        subject: publicTutorSubject,
+        qualification: publicTutorQualification,
+        level: publicTutorLevel,
+      });
       await fetchPendingApplicants();
     } catch (err: any) {
       console.error("Onboard tutor error:", err);
@@ -1386,7 +1470,24 @@ export default function Home() {
         <div className="container">
           <h2>Find your perfect tutor or course</h2>
           <p>Search from 47+ specialised tutoring programmes across every curriculum and level.</p>
-          <div className="search-bar">
+          <form
+            className="search-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setPublicTutorSearch(searchKeyword);
+              setPublicTutorSubject(searchCategory);
+              fetchPublicTutors({
+                keyword: searchKeyword,
+                subject: searchCategory,
+                qualification: publicTutorQualification,
+                level: publicTutorLevel,
+                page: 1,
+              });
+              if (typeof document !== "undefined") {
+                document.getElementById("instructors")?.scrollIntoView({ behavior: "smooth" });
+              }
+            }}
+          >
             <input
               type="text"
               placeholder="Type your keywords..."
@@ -1399,11 +1500,11 @@ export default function Home() {
                 <option key={s}>{s}</option>
               ))}
             </select>
-            <button>
+            <button type="submit">
               <Search size={16} style={{ display: "inline", marginRight: "0.4rem" }} />
               Search
             </button>
-          </div>
+          </form>
         </div>
       </section>
 
@@ -1510,24 +1611,146 @@ export default function Home() {
           <div className="section-header">
             <h2>Meet Our Expert Tutors</h2>
             <p>Every Samin tutor holds a degree from a world-leading university and has been personally vetted for academic excellence and teaching ability.</p>
-            {/* Search / filter row */}
-            <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap", marginTop: "1.25rem" }}>
+            {/* Search / filter row (GET /api/public/tutors/search) */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (tutorSearchTimerRef.current) clearTimeout(tutorSearchTimerRef.current);
+                fetchPublicTutors({
+                  keyword: publicTutorSearch,
+                  subject: publicTutorSubject,
+                  qualification: publicTutorQualification,
+                  level: publicTutorLevel,
+                  page: 1,
+                });
+              }}
+              style={{
+                display: "flex",
+                gap: "0.6rem",
+                justifyContent: "center",
+                alignItems: "center",
+                flexWrap: "wrap",
+                marginTop: "1.25rem",
+              }}
+            >
               <input
                 type="text"
                 placeholder="Search tutors…"
                 value={publicTutorSearch}
-                onChange={(e) => { setPublicTutorSearch(e.target.value); fetchPublicTutors(e.target.value, publicTutorSubject); }}
-                style={{ padding: "0.5rem 0.9rem", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "0.85rem", width: "220px" }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPublicTutorSearch(val);
+                  schedulePublicTutorSearch({
+                    keyword: val,
+                    subject: publicTutorSubject,
+                    qualification: publicTutorQualification,
+                    level: publicTutorLevel,
+                  });
+                }}
+                style={{ padding: "0.52rem 0.85rem", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "0.84rem", width: "190px", outline: "none" }}
               />
               <input
                 type="text"
                 placeholder="Subject (e.g. Mathematics)"
                 value={publicTutorSubject}
-                onChange={(e) => { setPublicTutorSubject(e.target.value); fetchPublicTutors(publicTutorSearch, e.target.value); }}
-                style={{ padding: "0.5rem 0.9rem", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "0.85rem", width: "220px" }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPublicTutorSubject(val);
+                  schedulePublicTutorSearch({
+                    keyword: publicTutorSearch,
+                    subject: val,
+                    qualification: publicTutorQualification,
+                    level: publicTutorLevel,
+                  });
+                }}
+                style={{ padding: "0.52rem 0.85rem", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "0.84rem", width: "190px", outline: "none" }}
               />
+              <input
+                type="text"
+                placeholder="Qualification (e.g. PhD, BSc)"
+                value={publicTutorQualification}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPublicTutorQualification(val);
+                  schedulePublicTutorSearch({
+                    keyword: publicTutorSearch,
+                    subject: publicTutorSubject,
+                    qualification: val,
+                    level: publicTutorLevel,
+                  });
+                }}
+                style={{ padding: "0.52rem 0.85rem", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "0.84rem", width: "190px", outline: "none" }}
+              />
+              <select
+                value={publicTutorLevel}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPublicTutorLevel(val);
+                  if (tutorSearchTimerRef.current) clearTimeout(tutorSearchTimerRef.current);
+                  fetchPublicTutors({
+                    keyword: publicTutorSearch,
+                    subject: publicTutorSubject,
+                    qualification: publicTutorQualification,
+                    level: val,
+                    page: 1,
+                  });
+                }}
+                style={{ padding: "0.52rem 0.85rem", borderRadius: "8px", border: "1px solid var(--border)", fontSize: "0.84rem", background: "#fff", color: publicTutorLevel ? "var(--dark)" : "#6b7280", minWidth: "165px", outline: "none" }}
+              >
+                <option value="">All Levels</option>
+                {availableLevels.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                style={{
+                  padding: "0.52rem 1rem",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "var(--teal)",
+                  color: "#fff",
+                  fontSize: "0.84rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.35rem",
+                }}
+              >
+                <Search size={14} />
+                <span>Search</span>
+              </button>
+              {(publicTutorSearch || publicTutorSubject || publicTutorQualification || publicTutorLevel) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tutorSearchTimerRef.current) clearTimeout(tutorSearchTimerRef.current);
+                    setPublicTutorSearch("");
+                    setPublicTutorSubject("");
+                    setPublicTutorQualification("");
+                    setPublicTutorLevel("");
+                    fetchPublicTutors({ page: 1 });
+                  }}
+                  style={{
+                    padding: "0.52rem 0.8rem",
+                    borderRadius: "8px",
+                    border: "1px solid var(--border)",
+                    background: "#fff",
+                    color: "#64748b",
+                    fontSize: "0.82rem",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Clear
+                </button>
+              )}
               {isAdminLoggedIn && (userRole === "admin" || userRole === "super_admin") && (
                 <button
+                  type="button"
                   onClick={() => { resetOnboardForm(); fetchPendingApplicants(); setIsOnboardOpen(true); }}
                   className="admin-menu-item"
                   style={{ padding: "0.55rem 1.1rem", fontSize: "0.85rem" }}
@@ -1537,7 +1760,14 @@ export default function Home() {
                   <span>Approve &amp; Onboard New Tutor</span>
                 </button>
               )}
-            </div>
+            </form>
+
+            {(publicTutorSearch || publicTutorSubject || publicTutorQualification || publicTutorLevel) && !isLoadingPublicTutors && (
+              <div style={{ marginTop: "0.85rem", fontSize: "0.82rem", color: "#475569", fontWeight: 600 }}>
+                Showing {tutorsList.length}
+                {publicTutorTotal !== null && publicTutorTotal > tutorsList.length ? ` of ${publicTutorTotal}` : ""} matching verified tutor{tutorsList.length === 1 ? "" : "s"}
+              </div>
+            )}
           </div>
 
           {isLoadingPublicTutors ? (
@@ -1551,20 +1781,23 @@ export default function Home() {
                 <GraduationCap size={24} />
               </div>
               <h3 style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--dark)", marginBottom: "0.35rem" }}>
-                {publicTutorSearch || publicTutorSubject ? "No Tutors Found" : "No Verified Tutors Currently Available"}
+                {publicTutorSearch || publicTutorSubject || publicTutorQualification || publicTutorLevel ? "No Tutors Found" : "No Verified Tutors Currently Available"}
               </h3>
               <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", maxWidth: "440px", margin: "0 auto 1rem", lineHeight: 1.5 }}>
-                {publicTutorSearch || publicTutorSubject
-                  ? "Try adjusting your search query or subject filter to find available faculty members."
+                {publicTutorSearch || publicTutorSubject || publicTutorQualification || publicTutorLevel
+                  ? "Try adjusting your keyword, subject, qualification, or level filter to find available faculty members."
                   : "Our verified faculty roster is updated in real time. Please check back shortly or book a consultation to match with a dedicated tutor."}
               </p>
-              {(publicTutorSearch || publicTutorSubject) && (
+              {(publicTutorSearch || publicTutorSubject || publicTutorQualification || publicTutorLevel) && (
                 <button
                   type="button"
                   onClick={() => {
+                    if (tutorSearchTimerRef.current) clearTimeout(tutorSearchTimerRef.current);
                     setPublicTutorSearch("");
                     setPublicTutorSubject("");
-                    fetchPublicTutors("", "");
+                    setPublicTutorQualification("");
+                    setPublicTutorLevel("");
+                    fetchPublicTutors({ page: 1 });
                   }}
                   style={{ padding: "0.45rem 1rem", borderRadius: "6px", border: "1px solid var(--teal)", background: "transparent", color: "var(--teal)", fontSize: "0.82rem", fontWeight: 600, cursor: "pointer" }}
                 >
@@ -1573,125 +1806,259 @@ export default function Home() {
               )}
             </div>
           ) : (
-            <div className="grid-4">
-              {tutorsList.map((t, i) => {
-                const photoUrl = t.profile_photo_url || null;
-                const initials = t.name ? t.name.split(" ").map((n) => n[0]).slice(0, 2).join("").toUpperCase() : "T";
-                const displayRole = t.headline || (Array.isArray(t.subjects) && t.subjects.length > 0 ? `${t.subjects.slice(0, 2).join(" & ")} • ${t.qualification || "Verified Tutor"}` : "Verified Educator");
-                const rawExp = t.years_of_experience;
-                const experience = rawExp ? (rawExp.toString().toLowerCase().includes("year") || rawExp.toString().toLowerCase().includes("yr") ? rawExp : `${rawExp} yrs exp`) : null;
-                const subjects = Array.isArray(t.subjects) ? t.subjects : [];
-                const levels = Array.isArray(t.levels) ? t.levels : [];
+            <>
+              <div className="grid-4">
+                {tutorsList.map((t, i) => {
+                  const photoUrl = t.profile_photo_url || null;
+                  const initials = t.name ? t.name.split(" ").map((n) => n[0]).slice(0, 2).join("").toUpperCase() : "T";
+                  const displayRole = t.headline || (Array.isArray(t.subjects) && t.subjects.length > 0 ? `${t.subjects.slice(0, 2).join(" & ")} • ${t.qualification || "Verified Tutor"}` : "Verified Educator");
+                  const rawExp = t.years_of_experience;
+                  const experience = rawExp ? (rawExp.toString().toLowerCase().includes("year") || rawExp.toString().toLowerCase().includes("yr") ? rawExp : `${rawExp} yrs exp`) : null;
+                  const subjects = Array.isArray(t.subjects) ? t.subjects : [];
+                  const levels = Array.isArray(t.levels) ? t.levels : [];
 
-                return (
-                  <div
-                    key={t.id ?? i}
-                    className="instructor-card"
-                    style={{
-                      position: "relative",
-                      cursor: "pointer",
-                      padding: "1.75rem 1rem",
-                      textAlign: "center",
-                      borderRadius: "8px",
-                      background: "#fff",
-                      border: "1px solid var(--border)",
-                      transition: "all 0.25s ease",
-                    }}
-                    onClick={() => openPublicTutorDetail(t)}
-                  >
-                    {t.isNew && (
-                      <span style={{ position: "absolute", top: "12px", right: "12px", background: "var(--teal)", color: "#fff", fontSize: "0.68rem", fontWeight: 700, padding: "0.2rem 0.55rem", borderRadius: "12px", boxShadow: "0 2px 6px rgba(0,0,0,0.15)", display: "flex", alignItems: "center", gap: "0.2rem" }}>
-                        <Sparkles size={11} /> Newly Enrolled
-                      </span>
-                    )}
+                  return (
+                    <div
+                      key={t.id ?? i}
+                      className="instructor-card"
+                      style={{
+                        position: "relative",
+                        cursor: "pointer",
+                        padding: "1.5rem 1.1rem 1.15rem",
+                        textAlign: "center",
+                        borderRadius: "10px",
+                        background: "#fff",
+                        border: "1px solid var(--border)",
+                        transition: "all 0.25s ease",
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "space-between",
+                      }}
+                      onClick={() => openPublicTutorDetail(t)}
+                    >
+                      <div>
+                        {t.isNew && (
+                          <span style={{ position: "absolute", top: "12px", right: "12px", background: "var(--teal)", color: "#fff", fontSize: "0.68rem", fontWeight: 700, padding: "0.2rem 0.55rem", borderRadius: "12px", boxShadow: "0 2px 6px rgba(0,0,0,0.15)", display: "flex", alignItems: "center", gap: "0.2rem" }}>
+                            <Sparkles size={11} /> Newly Enrolled
+                          </span>
+                        )}
 
-                    {/* Photo Avatar */}
-                    <div style={{ width: "90px", height: "90px", borderRadius: "50%", overflow: "hidden", border: "3px solid var(--teal-light)", margin: "0 auto 1rem", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--teal-light)", color: "var(--teal)", fontWeight: 800, fontSize: "2rem" }}>
-                      {photoUrl ? (
-                        <img src={photoUrl} alt={t.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                      ) : (
-                        initials
-                      )}
-                    </div>
+                        {/* Photo Avatar */}
+                        <div style={{ width: "86px", height: "86px", borderRadius: "50%", overflow: "hidden", border: "3px solid var(--teal-light)", margin: "0 auto 0.9rem", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--teal-light)", color: "var(--teal)", fontWeight: 800, fontSize: "1.9rem" }}>
+                          {photoUrl ? (
+                            <img src={photoUrl} alt={t.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                          ) : (
+                            initials
+                          )}
+                        </div>
 
-                    {/* Name */}
-                    <h3>{t.name}</h3>
+                        {/* Name */}
+                        <h3>{t.name}</h3>
 
-                    {/* Headline / Specialty */}
-                    <span className="instructor-role" style={{ display: "block", marginBottom: "0.45rem" }}>
-                      {displayRole}
-                    </span>
+                        {/* Headline / Specialty */}
+                        <span className="instructor-role" style={{ display: "block", marginBottom: "0.45rem" }}>
+                          {displayRole}
+                        </span>
 
-                    {/* Subjects Taught (truncated safely so the card stays compact) */}
-                    {subjects.length > 0 && (
+                        {/* Qualification badge */}
+                        {t.qualification && (
+                          <div style={{ fontSize: "0.73rem", color: "#475569", fontWeight: 600, marginBottom: "0.35rem" }}>
+                            🎓 {t.qualification}
+                          </div>
+                        )}
+
+                        {/* Subjects Taught (truncated safely so the card stays compact) */}
+                        {subjects.length > 0 && (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              justifyContent: "center",
+                              alignItems: "center",
+                              gap: "0.3rem",
+                              marginTop: "0.35rem",
+                            }}
+                          >
+                            {subjects.slice(0, 2).map((sub, sIdx) => (
+                              <span
+                                key={sIdx}
+                                title={sub}
+                                style={{
+                                  fontSize: "0.72rem",
+                                  background: "rgba(10,147,150,0.08)",
+                                  color: "var(--teal)",
+                                  padding: "0.15rem 0.45rem",
+                                  borderRadius: "4px",
+                                  fontWeight: 600,
+                                  maxWidth: "130px",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {sub}
+                              </span>
+                            ))}
+                            {subjects.length > 2 && (
+                              <span
+                                title={subjects.slice(2).join(", ")}
+                                style={{
+                                  fontSize: "0.7rem",
+                                  background: "#f3f4f6",
+                                  color: "#4b5563",
+                                  padding: "0.15rem 0.4rem",
+                                  borderRadius: "4px",
+                                  fontWeight: 600,
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                +{subjects.length - 2} more
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Compact Meta Badges (Experience & Levels) */}
+                        {(experience || levels.length > 0) && (
+                          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "0.35rem", marginTop: "0.45rem" }}>
+                            {experience && (
+                              <span style={{ fontSize: "0.7rem", background: "#f3f4f6", color: "#374151", padding: "0.15rem 0.45rem", borderRadius: "4px", fontWeight: 600 }}>
+                                {experience}
+                              </span>
+                            )}
+                            {levels.length > 0 && (
+                              <span style={{ fontSize: "0.7rem", background: "#f9fafb", border: "1px solid #e5e7eb", color: "#6b7280", padding: "0.15rem 0.45rem", borderRadius: "4px", fontWeight: 500 }}>
+                                {levels.slice(0, 2).join(" • ")}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Card Action Bar: View Credentials & Enroll */}
                       <div
                         style={{
                           display: "flex",
-                          flexWrap: "wrap",
-                          justifyContent: "center",
                           alignItems: "center",
-                          gap: "0.3rem",
-                          marginTop: "0.35rem",
+                          gap: "0.5rem",
+                          marginTop: "1rem",
+                          paddingTop: "0.85rem",
+                          borderTop: "1px solid #f1f5f9",
                         }}
                       >
-                        {subjects.slice(0, 2).map((sub, sIdx) => (
-                          <span
-                            key={sIdx}
-                            title={sub}
-                            style={{
-                              fontSize: "0.72rem",
-                              background: "rgba(10,147,150,0.08)",
-                              color: "var(--teal)",
-                              padding: "0.15rem 0.45rem",
-                              borderRadius: "4px",
-                              fontWeight: 600,
-                              maxWidth: "130px",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {sub}
-                          </span>
-                        ))}
-                        {subjects.length > 2 && (
-                          <span
-                            title={subjects.slice(2).join(", ")}
-                            style={{
-                              fontSize: "0.7rem",
-                              background: "#f3f4f6",
-                              color: "#4b5563",
-                              padding: "0.15rem 0.4rem",
-                              borderRadius: "4px",
-                              fontWeight: 600,
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            +{subjects.length - 2} more
-                          </span>
-                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openPublicTutorDetail(t);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: "0.48rem 0.6rem",
+                            borderRadius: "6px",
+                            border: "1px solid #e2e8f0",
+                            background: "#f8fafc",
+                            color: "#475569",
+                            fontSize: "0.76rem",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            transition: "background 0.15s",
+                          }}
+                        >
+                          Profile
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleEnrollWithTutor(t);
+                          }}
+                          style={{
+                            flex: 1.35,
+                            padding: "0.48rem 0.75rem",
+                            borderRadius: "6px",
+                            border: "none",
+                            background: "linear-gradient(135deg, #20b2a4 0%, #0d9488 100%)",
+                            color: "#fff",
+                            fontSize: "0.78rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: "0.35rem",
+                            boxShadow: "0 2px 8px rgba(13,148,136,0.22)",
+                            transition: "transform 0.15s, box-shadow 0.15s",
+                          }}
+                        >
+                          <GraduationCap size={14} />
+                          <span>Enroll</span>
+                        </button>
                       </div>
-                    )}
+                    </div>
+                  );
+                })}
+              </div>
 
-                    {/* Compact Meta Badges (Experience & Levels) */}
-                    {(experience || levels.length > 0) && (
-                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "0.35rem", marginTop: "0.45rem" }}>
-                        {experience && (
-                          <span style={{ fontSize: "0.7rem", background: "#f3f4f6", color: "#374151", padding: "0.15rem 0.45rem", borderRadius: "4px", fontWeight: 600 }}>
-                            {experience}
-                          </span>
-                        )}
-                        {levels.length > 0 && (
-                          <span style={{ fontSize: "0.7rem", background: "#f9fafb", border: "1px solid #e5e7eb", color: "#6b7280", padding: "0.15rem 0.45rem", borderRadius: "4px", fontWeight: 500 }}>
-                            {levels.slice(0, 2).join(" • ")}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+              {/* Search Pagination */}
+              {publicTutorLastPage > 1 && (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "0.6rem", marginTop: "1.75rem" }}>
+                  <button
+                    type="button"
+                    disabled={publicTutorPage <= 1 || isLoadingPublicTutors}
+                    onClick={() =>
+                      fetchPublicTutors({
+                        keyword: publicTutorSearch,
+                        subject: publicTutorSubject,
+                        qualification: publicTutorQualification,
+                        level: publicTutorLevel,
+                        page: publicTutorPage - 1,
+                      })
+                    }
+                    style={{
+                      padding: "0.45rem 0.9rem",
+                      borderRadius: "6px",
+                      border: "1px solid var(--border)",
+                      background: "#fff",
+                      color: publicTutorPage <= 1 ? "#cbd5e1" : "var(--dark)",
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                      cursor: publicTutorPage <= 1 ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    ‹ Previous
+                  </button>
+                  <span style={{ fontSize: "0.8rem", color: "#64748b", fontWeight: 600 }}>
+                    Page {publicTutorPage} of {publicTutorLastPage}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={publicTutorPage >= publicTutorLastPage || isLoadingPublicTutors}
+                    onClick={() =>
+                      fetchPublicTutors({
+                        keyword: publicTutorSearch,
+                        subject: publicTutorSubject,
+                        qualification: publicTutorQualification,
+                        level: publicTutorLevel,
+                        page: publicTutorPage + 1,
+                      })
+                    }
+                    style={{
+                      padding: "0.45rem 0.9rem",
+                      borderRadius: "6px",
+                      border: "1px solid var(--border)",
+                      background: "#fff",
+                      color: publicTutorPage >= publicTutorLastPage ? "#cbd5e1" : "var(--dark)",
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                      cursor: publicTutorPage >= publicTutorLastPage ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    Next ›
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </section>
@@ -3059,10 +3426,7 @@ export default function Home() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsPublicTutorModalOpen(false);
-                    setIsModalOpen(true);
-                  }}
+                  onClick={() => handleEnrollWithTutor(selectedPublicTutor)}
                   className="btn-enroll"
                   style={{
                     padding: "0.6rem 1.25rem",
@@ -3072,8 +3436,8 @@ export default function Home() {
                     gap: "0.4rem",
                   }}
                 >
-                  <Sparkles size={15} />
-                  <span>Book a Free Trial With Us</span>
+                  <GraduationCap size={15} />
+                  <span>Enroll with {selectedPublicTutor.name.split(" ")[0]}</span>
                 </button>
               </div>
             </div>

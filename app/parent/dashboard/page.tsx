@@ -719,7 +719,27 @@ export default function ParentDashboard() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-          <NotificationEnvelope />
+          <NotificationEnvelope
+            onActionClick={(actionUrl, notification) => {
+              const urlLower = (actionUrl || "").toLowerCase();
+              const typeLower = (notification?.type || "").toLowerCase();
+              const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+
+              if (urlLower.includes("homework") || urlLower.includes("assignment") || typeLower.includes("assignment")) {
+                setActiveTab("homework");
+              } else if (urlLower.includes("chat") || urlLower.includes("message") || typeLower.includes("message")) {
+                setActiveTab("messages");
+                fetchConversations();
+              } else if (urlLower.includes("session") || typeLower.includes("session")) {
+                setActiveTab("sessions");
+              } else if (urlLower.includes("tutor") || typeLower.includes("tutor")) {
+                setActiveTab("tutors");
+              } else {
+                setActiveTab("overview");
+              }
+              fetchParentOverview(token);
+            }}
+          />
 
           <div
             style={{

@@ -1204,10 +1204,10 @@ export default function TutorDashboard() {
         const list = Array.isArray(data)
           ? data
           : Array.isArray(data?.conversations)
-          ? data.conversations
-          : Array.isArray(data?.data)
-          ? data.data
-          : [];
+            ? data.conversations
+            : Array.isArray(data?.data)
+              ? data.data
+              : [];
         setConversations(list);
       }
     } catch (err) {
@@ -1228,8 +1228,8 @@ export default function TutorDashboard() {
         const list = Array.isArray(data?.contacts)
           ? data.contacts
           : Array.isArray(data)
-          ? data
-          : [];
+            ? data
+            : [];
         setChatContacts(list);
         if (data?.admin_support) {
           setAdminSupportContact(data.admin_support);
@@ -1253,18 +1253,18 @@ export default function TutorDashboard() {
         const list = Array.isArray(data)
           ? data
           : Array.isArray(data?.messages?.data)
-          ? data.messages.data
-          : Array.isArray(data?.messages)
-          ? data.messages
-          : Array.isArray(data?.data)
-          ? data.data
-          : [];
+            ? data.messages.data
+            : Array.isArray(data?.messages)
+              ? data.messages
+              : Array.isArray(data?.data)
+                ? data.data
+                : [];
         setMessages(list);
         // Mark as read
         fetch(`${baseUrl}/api/chat/conversations/${convId}/read`, {
           method: "PATCH",
           headers: getAuthHeaders(),
-        }).then(() => fetchChatUnreadCount()).catch(() => {});
+        }).then(() => fetchChatUnreadCount()).catch(() => { });
       }
     } catch (err) {
       console.error("fetchMessages error:", err);
@@ -1333,13 +1333,13 @@ export default function TutorDashboard() {
       prev.map((m) =>
         m.id === messageId
           ? {
-              ...m,
-              is_deleted: true,
-              body: "This message was deleted.",
-              attachment_name: undefined,
-              attachment_url: undefined,
-              deleted_at: new Date().toISOString(),
-            }
+            ...m,
+            is_deleted: true,
+            body: "This message was deleted.",
+            attachment_name: undefined,
+            attachment_url: undefined,
+            deleted_at: new Date().toISOString(),
+          }
           : m
       )
     );
@@ -1436,7 +1436,7 @@ export default function TutorDashboard() {
         method: "POST",
         headers: getAuthHeaders(),
       });
-    } catch {}
+    } catch { }
   };
 
   const pollTypingUsers = async (convId: number) => {
@@ -1450,7 +1450,7 @@ export default function TutorDashboard() {
         const typingList = Array.isArray(data?.typing) ? data.typing : [];
         setTypingUsers(typingList.filter((u: any) => u.user_id !== tutorProfile?.id));
       }
-    } catch {}
+    } catch { }
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -1626,7 +1626,7 @@ export default function TutorDashboard() {
               u.profile_photo_url = newPhotoUrl;
               if (u.tutor_profile) u.tutor_profile.profile_photo_url = newPhotoUrl;
               localStorage.setItem("samin_user", JSON.stringify(u));
-            } catch {}
+            } catch { }
           }
         }
 
@@ -1670,7 +1670,7 @@ export default function TutorDashboard() {
               u.profile_photo_url = null;
               if (u.tutor_profile) u.tutor_profile.profile_photo_url = null;
               localStorage.setItem("samin_user", JSON.stringify(u));
-            } catch {}
+            } catch { }
           }
         }
 
@@ -1823,7 +1823,7 @@ export default function TutorDashboard() {
                   : prev?.profile_photo_url),
             }));
           }
-        } catch {}
+        } catch { }
       }
 
       Promise.all([
@@ -2302,21 +2302,36 @@ export default function TutorDashboard() {
 
             {/* Notifications Envelope */}
             <NotificationEnvelope
-              onActionClick={(actionUrl) => {
-                if (actionUrl.includes("payout")) {
+              onActionClick={(actionUrl, notification) => {
+                const urlLower = (actionUrl || "").toLowerCase();
+                const typeLower = (notification?.type || "").toLowerCase();
+
+                if (urlLower.includes("payout") || typeLower.includes("payout")) {
                   setActiveTab("payouts");
                   fetchTutorPayouts(payoutMonth);
-                } else if (actionUrl.includes("session")) {
+                } else if (urlLower.includes("session") || typeLower.includes("session")) {
                   setActiveTab("sessions");
                   fetchSessions(1);
-                } else if (actionUrl.includes("schedule") || actionUrl.includes("timetable")) {
+                } else if (urlLower.includes("schedule") || urlLower.includes("timetable") || typeLower.includes("schedule")) {
                   setActiveTab("schedule");
-                } else if (actionUrl.includes("student")) {
+                  fetchScheduleData();
+                } else if (urlLower.includes("student") || typeLower.includes("student")) {
                   setActiveTab("students");
                   fetchStudents();
-                } else if (actionUrl.includes("report")) {
+                } else if (urlLower.includes("report") || typeLower.includes("report")) {
                   setActiveTab("reports");
                   fetchTutorReports();
+                } else if (urlLower.includes("change") || urlLower.includes("request") || typeLower.includes("change_request")) {
+                  setActiveTab("requests");
+                  fetchChangeRequests();
+                } else if (urlLower.includes("assignment") || urlLower.includes("homework") || typeLower.includes("assignment")) {
+                  setActiveTab("homework");
+                  fetchAssignments();
+                } else if (urlLower.includes("chat") || urlLower.includes("message") || typeLower.includes("message")) {
+                  setActiveTab("chat");
+                  fetchConversations();
+                } else {
+                  fetchDashboardData();
                 }
               }}
             />
@@ -4355,8 +4370,8 @@ export default function TutorDashboard() {
                         {assignmentFilter !== "all"
                           ? `No assignments currently in "${assignmentFilter}" status.`
                           : assignmentStudentFilter !== "all"
-                          ? "No assignments found for the selected student."
-                          : "You haven't assigned any homework yet. Click below to create your first assignment."}
+                            ? "No assignments found for the selected student."
+                            : "You haven't assigned any homework yet. Click below to create your first assignment."}
                       </p>
                       <button
                         onClick={() => {
@@ -4381,90 +4396,48 @@ export default function TutorDashboard() {
                           return title.includes(q) || desc.includes(q) || stName.includes(q);
                         })
                         .map((item) => {
-                        const studentName = item.student?.student_name || item.student?.name || "Student #" + item.student_id;
-                        const isOverdue = item.is_overdue || item.status === "overdue" || (item.status === "assigned" && new Date(item.due_date) < new Date());
-                        const displayStatus = isOverdue && item.status === "assigned" ? "overdue" : item.status;
-                        const submission = item.latest_submission || (item.submissions && item.submissions[0]);
+                          const studentName = item.student?.student_name || item.student?.name || "Student #" + item.student_id;
+                          const isOverdue = item.is_overdue || item.status === "overdue" || (item.status === "assigned" && new Date(item.due_date) < new Date());
+                          const displayStatus = isOverdue && item.status === "assigned" ? "overdue" : item.status;
+                          const submission = item.latest_submission || (item.submissions && item.submissions[0]);
 
-                        return (
-                          <div key={item.id} className="dash-card" style={{ padding: "1.35rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-                            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
-                              <div>
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
-                                  <span style={{ fontSize: "0.72rem", fontWeight: 800, padding: "0.2rem 0.55rem", borderRadius: "14px", ...statusStyle[displayStatus] }}>
-                                    {displayStatus.toUpperCase()}
-                                  </span>
-                                  <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0d9488", background: "#e8f8f7", padding: "0.2rem 0.6rem", borderRadius: "12px" }}>
-                                    Student: {studentName}
-                                  </span>
-                                  <span style={{ fontSize: "0.75rem", color: "#64748b" }}>
-                                    Max Points: <strong>{item.max_points}</strong>
-                                  </span>
-                                </div>
-                                <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: "0.4rem 0 0.2rem" }}>
-                                  {item.title}
-                                </h3>
-                              </div>
-
-                              <div style={{ textAlign: "right", fontSize: "0.76rem" }}>
-                                <span style={{ color: isOverdue ? "#dc2626" : "#64748b", fontWeight: 600 }}>
-                                  Due: {item.due_date_formatted || new Date(item.due_date).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Description */}
-                            <p style={{ fontSize: "0.84rem", color: "#334155", margin: 0, lineHeight: 1.55, background: "#f8fafc", padding: "0.75rem", borderRadius: "8px", border: "1px solid #f1f5f9" }}>
-                              {item.description}
-                            </p>
-
-                            {/* Tutor Attachment */}
-                            {item.file_url && (
-                              <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
-                                <a
-                                  href={item.file_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  download
-                                  style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: "0.35rem",
-                                    padding: "0.35rem 0.75rem",
-                                    borderRadius: "6px",
-                                    background: "#e2e8f0",
-                                    color: "#0f172a",
-                                    fontSize: "0.76rem",
-                                    fontWeight: 700,
-                                    textDecoration: "none",
-                                  }}
-                                >
-                                  <Download size={13} /> Attached Worksheet ({item.file_name || "Download"})
-                                </a>
-                              </div>
-                            )}
-
-                            {/* Submissions Section */}
-                            {submission && (
-                              <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", padding: "0.85rem", marginTop: "0.2rem" }}>
-                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.4rem" }}>
-                                  <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#166534", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
-                                    <CheckCircle2 size={14} color="#16a34a" /> Student Submission Received
-                                  </span>
-                                  {submission.submitted_at && (
-                                    <span style={{ fontSize: "0.72rem", color: "#15803d" }}>
-                                      Submitted at: {new Date(submission.submitted_at).toLocaleString("en-GB")}
+                          return (
+                            <div key={item.id} className="dash-card" style={{ padding: "1.35rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+                              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+                                <div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+                                    <span style={{ fontSize: "0.72rem", fontWeight: 800, padding: "0.2rem 0.55rem", borderRadius: "14px", ...statusStyle[displayStatus] }}>
+                                      {displayStatus.toUpperCase()}
                                     </span>
-                                  )}
+                                    <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0d9488", background: "#e8f8f7", padding: "0.2rem 0.6rem", borderRadius: "12px" }}>
+                                      Student: {studentName}
+                                    </span>
+                                    <span style={{ fontSize: "0.75rem", color: "#64748b" }}>
+                                      Max Points: <strong>{item.max_points}</strong>
+                                    </span>
+                                  </div>
+                                  <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: "0.4rem 0 0.2rem" }}>
+                                    {item.title}
+                                  </h3>
                                 </div>
-                                {submission.content && (
-                                  <p style={{ fontSize: "0.82rem", color: "#14532d", margin: "0.25rem 0 0.5rem", whiteSpace: "pre-wrap" }}>
-                                    &ldquo;{submission.content}&rdquo;
-                                  </p>
-                                )}
-                                {submission.file_url && (
+
+                                <div style={{ textAlign: "right", fontSize: "0.76rem" }}>
+                                  <span style={{ color: isOverdue ? "#dc2626" : "#64748b", fontWeight: 600 }}>
+                                    Due: {item.due_date_formatted || new Date(item.due_date).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Description */}
+                              <p style={{ fontSize: "0.84rem", color: "#334155", margin: 0, lineHeight: 1.55, background: "#f8fafc", padding: "0.75rem", borderRadius: "8px", border: "1px solid #f1f5f9" }}>
+                                {item.description}
+                              </p>
+
+                              {/* Tutor Attachment */}
+                              {item.file_url && (
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
                                   <a
-                                    href={submission.file_url}
+                                    href={item.file_url}
                                     target="_blank"
                                     rel="noreferrer"
                                     download
@@ -4472,79 +4445,121 @@ export default function TutorDashboard() {
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: "0.35rem",
-                                      padding: "0.3rem 0.7rem",
+                                      padding: "0.35rem 0.75rem",
                                       borderRadius: "6px",
-                                      background: "#16a34a",
-                                      color: "#fff",
-                                      fontSize: "0.75rem",
+                                      background: "#e2e8f0",
+                                      color: "#0f172a",
+                                      fontSize: "0.76rem",
                                       fontWeight: 700,
                                       textDecoration: "none",
                                     }}
                                   >
-                                    <Download size={13} /> Download Student Work ({submission.file_name || "Attachment"})
+                                    <Download size={13} /> Attached Worksheet ({item.file_name || "Download"})
                                   </a>
-                                )}
-                              </div>
-                            )}
+                                </div>
+                              )}
 
-                            {/* Graded Feedback Box */}
-                            {item.status === "graded" && item.grade != null && (
-                              <div style={{ background: "#f8fafc", border: "1.5px solid #cbd5e1", borderRadius: "8px", padding: "0.85rem" }}>
-                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                                    <span style={{ fontSize: "0.82rem", fontWeight: 800, color: "#065f46" }}>
-                                      Score: {item.grade} / {item.max_points}
+                              {/* Submissions Section */}
+                              {submission && (
+                                <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", padding: "0.85rem", marginTop: "0.2rem" }}>
+                                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.4rem" }}>
+                                    <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#166534", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                                      <CheckCircle2 size={14} color="#16a34a" /> Student Submission Received
                                     </span>
-                                    <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#0d9488", background: "#e8f8f7", padding: "0.15rem 0.5rem", borderRadius: "10px" }}>
-                                      {Math.round((Number(item.grade) / Number(item.max_points || 100)) * 100)}%
-                                    </span>
+                                    {submission.submitted_at && (
+                                      <span style={{ fontSize: "0.72rem", color: "#15803d" }}>
+                                        Submitted at: {new Date(submission.submitted_at).toLocaleString("en-GB")}
+                                      </span>
+                                    )}
                                   </div>
-                                  {item.graded_at && (
-                                    <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
-                                      Graded on: {new Date(item.graded_at).toLocaleDateString("en-GB")}
-                                    </span>
+                                  {submission.content && (
+                                    <p style={{ fontSize: "0.82rem", color: "#14532d", margin: "0.25rem 0 0.5rem", whiteSpace: "pre-wrap" }}>
+                                      &ldquo;{submission.content}&rdquo;
+                                    </p>
+                                  )}
+                                  {submission.file_url && (
+                                    <a
+                                      href={submission.file_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      download
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "0.35rem",
+                                        padding: "0.3rem 0.7rem",
+                                        borderRadius: "6px",
+                                        background: "#16a34a",
+                                        color: "#fff",
+                                        fontSize: "0.75rem",
+                                        fontWeight: 700,
+                                        textDecoration: "none",
+                                      }}
+                                    >
+                                      <Download size={13} /> Download Student Work ({submission.file_name || "Attachment"})
+                                    </a>
                                   )}
                                 </div>
-                                {item.feedback && (
-                                  <p style={{ fontSize: "0.82rem", color: "#475569", margin: "0.4rem 0 0", fontStyle: "italic" }}>
-                                    Feedback: &ldquo;{item.feedback}&rdquo;
-                                  </p>
+                              )}
+
+                              {/* Graded Feedback Box */}
+                              {item.status === "graded" && item.grade != null && (
+                                <div style={{ background: "#f8fafc", border: "1.5px solid #cbd5e1", borderRadius: "8px", padding: "0.85rem" }}>
+                                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                                      <span style={{ fontSize: "0.82rem", fontWeight: 800, color: "#065f46" }}>
+                                        Score: {item.grade} / {item.max_points}
+                                      </span>
+                                      <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#0d9488", background: "#e8f8f7", padding: "0.15rem 0.5rem", borderRadius: "10px" }}>
+                                        {Math.round((Number(item.grade) / Number(item.max_points || 100)) * 100)}%
+                                      </span>
+                                    </div>
+                                    {item.graded_at && (
+                                      <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
+                                        Graded on: {new Date(item.graded_at).toLocaleDateString("en-GB")}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {item.feedback && (
+                                    <p style={{ fontSize: "0.82rem", color: "#475569", margin: "0.4rem 0 0", fontStyle: "italic" }}>
+                                      Feedback: &ldquo;{item.feedback}&rdquo;
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Action Buttons */}
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "0.5rem", borderTop: "1px solid #f1f5f9", paddingTop: "0.75rem" }}>
+                                {(item.status === "submitted" || (submission && item.status !== "graded")) && (
+                                  <button
+                                    onClick={() => {
+                                      setGradeModalAssignment(item);
+                                      setGradeForm({ grade: String(item.grade ?? ""), feedback: item.feedback || "" });
+                                      setGradeError(null);
+                                    }}
+                                    className="action-btn"
+                                    style={{ background: "#059669", color: "#fff", padding: "0.4rem 0.9rem" }}
+                                  >
+                                    <Award size={14} /> Grade Submission
+                                  </button>
+                                )}
+                                {item.status === "graded" && (
+                                  <button
+                                    onClick={() => {
+                                      setGradeModalAssignment(item);
+                                      setGradeForm({ grade: String(item.grade ?? ""), feedback: item.feedback || "" });
+                                      setGradeError(null);
+                                    }}
+                                    className="action-btn"
+                                    style={{ background: "#fff", color: "#475569", border: "1px solid #cbd5e1", padding: "0.4rem 0.85rem" }}
+                                  >
+                                    <Edit3 size={13} /> Update Grade
+                                  </button>
                                 )}
                               </div>
-                            )}
-
-                            {/* Action Buttons */}
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "0.5rem", borderTop: "1px solid #f1f5f9", paddingTop: "0.75rem" }}>
-                              {(item.status === "submitted" || (submission && item.status !== "graded")) && (
-                                <button
-                                  onClick={() => {
-                                    setGradeModalAssignment(item);
-                                    setGradeForm({ grade: String(item.grade ?? ""), feedback: item.feedback || "" });
-                                    setGradeError(null);
-                                  }}
-                                  className="action-btn"
-                                  style={{ background: "#059669", color: "#fff", padding: "0.4rem 0.9rem" }}
-                                >
-                                  <Award size={14} /> Grade Submission
-                                </button>
-                              )}
-                              {item.status === "graded" && (
-                                <button
-                                  onClick={() => {
-                                    setGradeModalAssignment(item);
-                                    setGradeForm({ grade: String(item.grade ?? ""), feedback: item.feedback || "" });
-                                    setGradeError(null);
-                                  }}
-                                  className="action-btn"
-                                  style={{ background: "#fff", color: "#475569", border: "1px solid #cbd5e1", padding: "0.4rem 0.85rem" }}
-                                >
-                                  <Edit3 size={13} /> Update Grade
-                                </button>
-                              )}
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
                     </div>
                   )}
                 </div>
@@ -4601,14 +4616,14 @@ export default function TutorDashboard() {
                           const contactList = chatContacts.length > 0
                             ? chatContacts
                             : students.map((s) => ({
-                                user_id: s.id,
-                                student_id: s.id,
-                                name: s.student_name,
-                                subject: (s as any).subject || (Array.isArray((s as any).subjects) ? (s as any).subjects.join(", ") : ""),
-                                level: s.level || "",
-                                has_existing_conversation: false,
-                                conversation_id: null,
-                              }));
+                              user_id: s.id,
+                              student_id: s.id,
+                              name: s.student_name,
+                              subject: (s as any).subject || (Array.isArray((s as any).subjects) ? (s as any).subjects.join(", ") : ""),
+                              level: s.level || "",
+                              has_existing_conversation: false,
+                              conversation_id: null,
+                            }));
 
                           const studentItems = contactList.map((contact) => {
                             const matchedConv = conversations.find((c) => {
@@ -4627,10 +4642,10 @@ export default function TutorDashboard() {
                               subtitle: matchedConv?.latest_message?.body
                                 ? matchedConv.latest_message.body
                                 : matchedConv?.subject
-                                ? matchedConv.subject
-                                : contact.subject
-                                ? `${contact.subject}${contact.level ? ` • ${contact.level}` : ""}`
-                                : "Assigned Student",
+                                  ? matchedConv.subject
+                                  : contact.subject
+                                    ? `${contact.subject}${contact.level ? ` • ${contact.level}` : ""}`
+                                    : "Assigned Student",
                               unread_count: matchedConv?.unread_count || 0,
                               last_message_at: matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
                             };
@@ -4770,8 +4785,8 @@ export default function TutorDashboard() {
                                       background: (item as any).isAdmin
                                         ? "linear-gradient(135deg,#0284c7,#0369a1)"
                                         : item.hasHistory
-                                        ? "linear-gradient(135deg,#20b2a4,#0d9488)"
-                                        : "linear-gradient(135deg,#64748b,#475569)",
+                                          ? "linear-gradient(135deg,#20b2a4,#0d9488)"
+                                          : "linear-gradient(135deg,#64748b,#475569)",
                                       color: "#fff",
                                       display: "flex",
                                       alignItems: "center",
@@ -6545,147 +6560,147 @@ export default function TutorDashboard() {
                   Loading your assigned students…
                 </div>
               ) : (() => {
-                  const adminContact = adminSupportContact || {
-                    user_id: "admin",
-                    student_id: "admin",
-                    name: "Admin Support",
-                    role: "admin",
-                    subject: "Platform Support",
-                    has_existing_conversation: conversations.some(
+                const adminContact = adminSupportContact || {
+                  user_id: "admin",
+                  student_id: "admin",
+                  name: "Admin Support",
+                  role: "admin",
+                  subject: "Platform Support",
+                  has_existing_conversation: conversations.some(
+                    (c) => c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")
+                  ),
+                  conversation_id:
+                    conversations.find(
                       (c) => c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")
-                    ),
-                    conversation_id:
-                      conversations.find(
-                        (c) => c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")
-                      )?.id || null,
-                  };
+                    )?.id || null,
+                };
 
-                  const baseContacts = chatContacts.length > 0
-                    ? chatContacts
-                    : students.map((s) => ({
-                        user_id: s.id,
-                        student_id: s.id,
-                        name: s.student_name,
-                        subject: (s as any).subject || (Array.isArray((s as any).subjects) ? (s as any).subjects.join(", ") : ""),
-                        level: s.level || "",
-                        has_existing_conversation: false,
-                        conversation_id: null,
-                      }));
+                const baseContacts = chatContacts.length > 0
+                  ? chatContacts
+                  : students.map((s) => ({
+                    user_id: s.id,
+                    student_id: s.id,
+                    name: s.student_name,
+                    subject: (s as any).subject || (Array.isArray((s as any).subjects) ? (s as any).subjects.join(", ") : ""),
+                    level: s.level || "",
+                    has_existing_conversation: false,
+                    conversation_id: null,
+                  }));
 
-                  const allContacts = [adminContact, ...baseContacts].filter((c) => {
-                    if (!studentModalSearch.trim()) return true;
-                    const q = studentModalSearch.toLowerCase();
-                    return (c.name || "").toLowerCase().includes(q) || (c.subject || "").toLowerCase().includes(q);
-                  });
+                const allContacts = [adminContact, ...baseContacts].filter((c) => {
+                  if (!studentModalSearch.trim()) return true;
+                  const q = studentModalSearch.toLowerCase();
+                  return (c.name || "").toLowerCase().includes(q) || (c.subject || "").toLowerCase().includes(q);
+                });
 
-                  if (allContacts.length === 0) {
-                    return (
-                      <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#94a3b8" }}>
-                        <Users size={28} style={{ margin: "0 auto 0.5rem", opacity: 0.5 }} />
-                        <p style={{ fontSize: "0.84rem", margin: 0, fontWeight: 600 }}>No students found</p>
-                        <span style={{ fontSize: "0.72rem" }}>No assigned students match your search</span>
-                      </div>
-                    );
-                  }
+                if (allContacts.length === 0) {
+                  return (
+                    <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#94a3b8" }}>
+                      <Users size={28} style={{ margin: "0 auto 0.5rem", opacity: 0.5 }} />
+                      <p style={{ fontSize: "0.84rem", margin: 0, fontWeight: 600 }}>No students found</p>
+                      <span style={{ fontSize: "0.72rem" }}>No assigned students match your search</span>
+                    </div>
+                  );
+                }
 
-                  return allContacts.map((contact) => {
-                    const idKey = contact.user_id || contact.student_id;
-                    const isLaunching = launchingChatId === idKey;
-                    return (
-                      <div
-                        key={idKey}
-                        onClick={() => !isLaunching && handleLaunchStudentChat(contact)}
-                        style={{
+                return allContacts.map((contact) => {
+                  const idKey = contact.user_id || contact.student_id;
+                  const isLaunching = launchingChatId === idKey;
+                  return (
+                    <div
+                      key={idKey}
+                      onClick={() => !isLaunching && handleLaunchStudentChat(contact)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "0.75rem 1rem",
+                        borderRadius: "10px",
+                        border: "1.5px solid #e2e8f0",
+                        background: "#fff",
+                        cursor: isLaunching ? "wait" : "pointer",
+                        transition: "all 0.15s ease",
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = "#20b2a4";
+                        e.currentTarget.style.background = "#f0fdf9";
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = "#e2e8f0";
+                        e.currentTarget.style.background = "#fff";
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                        <div style={{
+                          width: "38px",
+                          height: "38px",
+                          borderRadius: "50%",
+                          background: (contact as any).role === "admin"
+                            ? "linear-gradient(135deg,#0284c7,#0369a1)"
+                            : "linear-gradient(135deg,#0d9488,#0f766e)",
+                          color: "#fff",
                           display: "flex",
                           alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "0.75rem 1rem",
-                          borderRadius: "10px",
-                          border: "1.5px solid #e2e8f0",
-                          background: "#fff",
-                          cursor: isLaunching ? "wait" : "pointer",
-                          transition: "all 0.15s ease",
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.borderColor = "#20b2a4";
-                          e.currentTarget.style.background = "#f0fdf9";
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.borderColor = "#e2e8f0";
-                          e.currentTarget.style.background = "#fff";
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                          <div style={{
-                            width: "38px",
-                            height: "38px",
-                            borderRadius: "50%",
-                            background: (contact as any).role === "admin"
-                              ? "linear-gradient(135deg,#0284c7,#0369a1)"
-                              : "linear-gradient(135deg,#0d9488,#0f766e)",
-                            color: "#fff",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            fontWeight: 800,
-                            fontSize: "0.9rem",
-                            flexShrink: 0,
-                          }}>
-                            {(contact as any).role === "admin" ? (
-                              <ShieldCheck size={18} />
-                            ) : (
-                              contact.name?.charAt(0) || "S"
+                          justifyContent: "center",
+                          fontWeight: 800,
+                          fontSize: "0.9rem",
+                          flexShrink: 0,
+                        }}>
+                          {(contact as any).role === "admin" ? (
+                            <ShieldCheck size={18} />
+                          ) : (
+                            contact.name?.charAt(0) || "S"
+                          )}
+                        </div>
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                            <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a" }}>
+                              {contact.name}
+                            </span>
+                            {contact.has_existing_conversation && (
+                              <span style={{ fontSize: "0.65rem", background: "#f0fdf4", color: "#16a34a", padding: "0.1rem 0.4rem", borderRadius: "4px", fontWeight: 700 }}>
+                                Active Chat
+                              </span>
                             )}
                           </div>
-                          <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
-                              <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a" }}>
-                                {contact.name}
-                              </span>
-                              {contact.has_existing_conversation && (
-                                <span style={{ fontSize: "0.65rem", background: "#f0fdf4", color: "#16a34a", padding: "0.1rem 0.4rem", borderRadius: "4px", fontWeight: 700 }}>
-                                  Active Chat
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: "0.74rem", color: "#64748b", marginTop: "0.1rem" }}>
-                              {contact.subject ? contact.subject : "Assigned Student"}
-                              {contact.level ? ` • ${contact.level}` : ""}
-                            </div>
+                          <div style={{ fontSize: "0.74rem", color: "#64748b", marginTop: "0.1rem" }}>
+                            {contact.subject ? contact.subject : "Assigned Student"}
+                            {contact.level ? ` • ${contact.level}` : ""}
                           </div>
                         </div>
-
-                        <button
-                          type="button"
-                          disabled={isLaunching}
-                          style={{
-                            background: "#20b2a4",
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: "8px",
-                            padding: "0.4rem 0.85rem",
-                            fontSize: "0.76rem",
-                            fontWeight: 700,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "0.35rem",
-                            cursor: isLaunching ? "wait" : "pointer",
-                            pointerEvents: "none",
-                          }}
-                        >
-                          {isLaunching ? (
-                            "Opening…"
-                          ) : (
-                            <>
-                              <Send size={12} />
-                              <span>Message</span>
-                            </>
-                          )}
-                        </button>
                       </div>
-                    );
-                  });
-                })()}
+
+                      <button
+                        type="button"
+                        disabled={isLaunching}
+                        style={{
+                          background: "#20b2a4",
+                          color: "#fff",
+                          border: "none",
+                          borderRadius: "8px",
+                          padding: "0.4rem 0.85rem",
+                          fontSize: "0.76rem",
+                          fontWeight: 700,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                          cursor: isLaunching ? "wait" : "pointer",
+                          pointerEvents: "none",
+                        }}
+                      >
+                        {isLaunching ? (
+                          "Opening…"
+                        ) : (
+                          <>
+                            <Send size={12} />
+                            <span>Message</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             <div style={{ display: "flex", justifyContent: "flex-end", borderTop: "1px solid #f1f5f9", paddingTop: "0.75rem" }}>

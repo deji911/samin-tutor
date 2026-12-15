@@ -2076,6 +2076,13 @@ export default function AdminDashboard() {
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
 
     if (stored === "true" || token) {
+      if (typeof window !== "undefined") {
+        const urlTab = new URLSearchParams(window.location.search).get("tab");
+        const validTabs: NavTab[] = ["overview", "applicants", "tutors", "bookings", "sessions", "reports", "changes", "chat_oversight", "data_wipe"];
+        if (urlTab && validTabs.includes(urlTab as NavTab)) {
+          setActiveTab(urlTab as NavTab);
+        }
+      }
       setIsAuthed(true);
       Promise.all([fetchCurrentUser(), fetchTutorsFromApi(), fetchStudentsFromApi(), fetchTutorStats(), fetchStudentStats(), fetchAdminReports(1), fetchAdminChangeRequests(1)]).finally(() => {
         setInitialLoading(false);
@@ -3359,18 +3366,61 @@ export default function AdminDashboard() {
 
             {/* Notifications Envelope */}
             <NotificationEnvelope
-              onActionClick={(actionUrl) => {
-                if (actionUrl.includes("change-requests") || actionUrl.includes("changes")) {
+              onActionClick={(actionUrl, notification) => {
+                const urlLower = (actionUrl || "").toLowerCase();
+                const typeLower = (notification?.type || "").toLowerCase();
+                const titleLower = (notification?.title || "").toLowerCase();
+                const msgLower = (notification?.message || "").toLowerCase();
+
+                if (urlLower.includes("change-request") || urlLower.includes("changes") || typeLower.includes("change_request")) {
                   setActiveTab("changes");
                   fetchAdminChangeRequests(1, "all");
-                } else if (actionUrl.includes("tutor")) {
+                } else if (urlLower.includes("chat") || urlLower.includes("message") || typeLower.includes("chat") || typeLower.includes("message")) {
+                  setActiveTab("chat_oversight");
+                  fetchAdminChatConversations(1);
+                } else if (
+                  urlLower.includes("applicant") ||
+                  urlLower.includes("tab=applicants") ||
+                  typeLower.includes("applicant") ||
+                  typeLower.includes("tutor_registration") ||
+                  typeLower.includes("new_tutor") ||
+                  titleLower.includes("new tutor") ||
+                  msgLower.includes("registered as a new tutor")
+                ) {
+                  setActiveTab("applicants");
+                  fetchTutorsFromApi();
+                  fetchTutorStats();
+                  const targetTutorId = notification?.metadata?.tutor_id || notification?.metadata?.user_id;
+                  if (targetTutorId) {
+                    openTutorDetail(String(targetTutorId));
+                  }
+                } else if (urlLower.includes("tutor") || typeLower.includes("tutor")) {
                   setActiveTab("tutors");
-                } else if (actionUrl.includes("student") || actionUrl.includes("booking")) {
+                  fetchTutorsFromApi();
+                  fetchTutorStats();
+                  const targetTutorId = notification?.metadata?.tutor_id || notification?.metadata?.user_id;
+                  if (targetTutorId) {
+                    openTutorDetail(String(targetTutorId));
+                  }
+                } else if (urlLower.includes("student") || urlLower.includes("booking") || typeLower.includes("student") || titleLower.includes("student")) {
                   setActiveTab("bookings");
-                } else if (actionUrl.includes("session")) {
+                  fetchStudentsFromApi();
+                  fetchStudentStats();
+                } else if (urlLower.includes("session") || urlLower.includes("timetable") || typeLower.includes("session")) {
                   setActiveTab("sessions");
-                } else if (actionUrl.includes("report")) {
+                  fetchStudentsFromApi();
+                  if (timetableStudent) {
+                    fetchStudentTimetable(timetableStudent.id);
+                    fetchStudentSessions(timetableStudent.id);
+                  }
+                } else if (urlLower.includes("report") || typeLower.includes("report")) {
                   setActiveTab("reports");
+                  fetchAdminReports(1);
+                } else {
+                  fetchTutorsFromApi();
+                  fetchTutorStats();
+                  fetchStudentsFromApi();
+                  fetchStudentStats();
                 }
               }}
             />
