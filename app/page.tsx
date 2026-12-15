@@ -1464,7 +1464,7 @@ export default function Home() {
                   Why Choose Samin Home Tutors?
                 </h2>
                 <p style={{ color: "var(--text-muted)", lineHeight: 1.7 }}>
-                  We combine the rigour of elite university graduates with a warm, supportive teaching style to help every student thrive — academically and personally.
+                  We deliver engaging, interactive 1-on-1 online classes paired with a warm, supportive teaching style to help every student build confidence and thrive from home.
                 </p>
               </div>
               <div className="features-list">
