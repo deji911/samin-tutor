@@ -51,9 +51,16 @@ import {
   Send,
   Radio,
   UserCheck,
+  Link2,
 } from "lucide-react";
 import { QUALIFICATIONS_LIST } from "../../constants/qualifications";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
+import LinkParentModal from "@/components/admin/LinkParentModal";
+import DataWipeTab from "@/components/admin/DataWipeTab";
+import EditAndVerifyTutorModals from "@/components/admin/EditAndVerifyTutorModals";
+import EnrollTutorModal from "@/components/admin/EnrollTutorModal";
+import AdminChatModals from "@/components/admin/AdminChatModals";
+import GuardianOnboardingModal from "@/components/admin/GuardianOnboardingModal";
 
 /* ─── Constants ───────────────────────────────────────────── */
 const ADMIN_EMAIL = "saminhometutors@gmail.com";
@@ -160,6 +167,8 @@ type StudentStats = {
   pending_match: number;
   matched: number;
   cancelled: number;
+  onboarded?: number;
+  pending_onboarding?: number;
 };
 
 type AssignedTutor = {
@@ -177,13 +186,17 @@ type StudentDetail = {
   student_id?: number | string;
   user_id?: number;
   parent_name?: string;
+  guardian_email?: string | null;
   student_name: string;
-  email: string;
+  username?: string | null;
+  email?: string | null;
   phone?: string;
   subjects?: string[];
   level?: string;
   notes?: string;
   status: "pending_match" | "matched" | "completed" | "cancelled" | string;
+  is_onboarded?: boolean;
+  onboarded_at?: string | null;
   created_at?: string;
   assigned_tutors?: AssignedTutor[];
 };
@@ -201,7 +214,9 @@ type Booking = {
   student_id?: string | number;
   user_id?: number;
   parent: string;
+  guardian_email?: string;
   student: string;
+  username?: string;
   subject: string;
   level: string;
   country: string;
@@ -209,6 +224,8 @@ type Booking = {
   email: string;
   status: BookingStatus;
   rawStatus?: string;
+  is_onboarded?: boolean;
+  onboarded_at?: string | null;
   date: string;
   tutorAssigned: string;
   notes?: string;
@@ -590,6 +607,8 @@ export default function AdminDashboard() {
     pending_match: 0,
     matched: 0,
     cancelled: 0,
+    onboarded: 0,
+    pending_onboarding: 0,
   });
   const [isLoadingStudents, setIsLoadingStudents] = useState(false);
   const [isStudentDetailOpen, setIsStudentDetailOpen] = useState(false);
@@ -698,6 +717,10 @@ export default function AdminDashboard() {
   } | null>(null);
   const [guardianCopiedKey, setGuardianCopiedKey] = useState<string | null>(null);
 
+  // Link Existing Student to Existing Parent state (POST /api/admin/students/link-parent)
+  const [isLinkParentOpen, setIsLinkParentOpen] = useState(false);
+  const [linkParentStudent, setLinkParentStudent] = useState<any | null>(null);
+
   // Change Requests State (GET /api/admin/change-requests, PATCH /api/admin/change-requests/{id})
   const [adminChangeRequests, setAdminChangeRequests] = useState<AdminChangeRequest[]>([]);
   const [changeRequestsLoading, setChangeRequestsLoading] = useState(false);
@@ -767,19 +790,6 @@ export default function AdminDashboard() {
   // Logout confirmation modal
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-
-  // Admin Operational Data Wipe State (POST /api/admin/data-wipe/request-code & DELETE /api/admin/data-wipe)
-  const [dataWipeStep, setDataWipeStep] = useState<"initial" | "code_sent" | "wiped">("initial");
-  const [isRequestingWipeCode, setIsRequestingWipeCode] = useState(false);
-  const [requestCodeMessage, setRequestCodeMessage] = useState<string | null>(null);
-  const [requestCodeEmail, setRequestCodeEmail] = useState<string | null>(null);
-  const [requestCodeExpiry, setRequestCodeExpiry] = useState<number | null>(null);
-  const [wipeCode, setWipeCode] = useState("");
-  const [wipeConfirmText, setWipeConfirmText] = useState("");
-  const [wipeStorage, setWipeStorage] = useState(true);
-  const [isWipingData, setIsWipingData] = useState(false);
-  const [wipeError, setWipeError] = useState<string | null>(null);
-  const [wipeSuccessSummary, setWipeSuccessSummary] = useState<any | null>(null);
 
   const getBackendApiUrl = () => {
     if (process.env.NEXT_PUBLIC_API_URL) {
@@ -940,6 +950,11 @@ export default function AdminDashboard() {
   };
 
   const openTimetableModal = async (student: any) => {
+    if (!student?.is_onboarded && !student?.onboarded_at) {
+      showToast("⚠️ Please onboard this student & guardian before scheduling timetables.");
+      openOnboardGuardianModal(student);
+      return;
+    }
     const realStudentId = resolveStudentId(student.id || student.student_id);
     const resolvedStudent = {
       ...student,
@@ -1626,14 +1641,18 @@ export default function AdminDashboard() {
           student_id: item.id,
           user_id: item.user_id ? Number(item.user_id) : undefined,
           parent: item.parent_name || item.parent || "Parent / Guardian",
+          guardian_email: item.guardian_email || item.email || "",
           student: item.student_name || item.student || item.name || "Student",
+          username: item.username || "",
           subject: Array.isArray(item.subjects) ? item.subjects.join(", ") : (item.subjects || "General"),
           level: item.level || "Standard Level",
           country: item.phone?.startsWith("+44") ? "🇬🇧 UK" : item.phone?.startsWith("+1") ? "🇺🇸/🇨🇦 North America" : "🌍 International",
           phone: item.phone || "—",
-          email: item.email,
+          email: item.guardian_email || item.email || "",
           status: item.status || "pending_match",
           rawStatus: item.status || "pending_match",
+          is_onboarded: Boolean(item.is_onboarded || item.onboarded_at),
+          onboarded_at: item.onboarded_at || null,
           date: item.created_at
             ? new Date(item.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
             : "Recent",
@@ -1732,13 +1751,17 @@ export default function AdminDashboard() {
         student_id: targetId || fallbackData.id,
         user_id: fallbackData.user_id,
         parent_name: fallbackData.parent_name || fallbackData.parent || "Parent / Guardian",
+        guardian_email: fallbackData.guardian_email || fallbackData.email || "",
         student_name: fallbackData.student_name || fallbackData.student || fallbackData.name || "Student",
-        email: fallbackData.email || "",
+        username: fallbackData.username || "",
+        email: fallbackData.guardian_email || fallbackData.email || "",
         phone: fallbackData.phone || "",
         subjects: fallbackData.subjects || (fallbackData.subject ? [fallbackData.subject] : []),
         level: fallbackData.level || "Standard Level",
         notes: fallbackData.notes || "",
         status: fallbackData.rawStatus || fallbackData.status || "pending_match",
+        is_onboarded: Boolean(fallbackData.is_onboarded || fallbackData.onboarded_at),
+        onboarded_at: fallbackData.onboarded_at || null,
         created_at: fallbackData.date || "",
         assigned_tutors: Array.isArray(fallbackData.assignedTutors)
           ? fallbackData.assignedTutors
@@ -1768,6 +1791,8 @@ export default function AdminDashboard() {
               id: resolvedId,
               student_id: resolvedId,
               user_id: rawUserId,
+              email: data.student.guardian_email || data.student.email || "",
+              is_onboarded: Boolean(data.student.is_onboarded || data.student.onboarded_at),
             });
           }
         }
@@ -1840,7 +1865,7 @@ export default function AdminDashboard() {
     setOnboardGuardianStudent(student);
     setGuardianForm({
       guardian_name: student.parent_name || student.parent || "",
-      guardian_email: student.email || "",
+      guardian_email: student.guardian_email || student.email || "",
       guardian_phone: student.phone || "",
       relationship: "Mother",
       ward_username: student.username || (student.student_name ? student.student_name.toLowerCase().replace(/\s+/g, ".") : ""),
@@ -1954,13 +1979,103 @@ export default function AdminDashboard() {
         setIsOnboardGuardianOpen(false);
       }
 
+      const nowIso = new Date().toISOString();
+      const wasAlreadyOnboarded = Boolean(onboardGuardianStudent.is_onboarded || onboardGuardianStudent.onboarded_at);
+
+      setBookings((prev) =>
+        prev.map((b) =>
+          String(b.id) === String(numericStudentId) || String(b.student_id) === String(numericStudentId)
+            ? { ...b, is_onboarded: true, onboarded_at: b.onboarded_at || nowIso }
+            : b
+        )
+      );
+
+      if (
+        selectedStudent &&
+        (String(selectedStudent.id) === String(numericStudentId) ||
+          String(selectedStudent.student_id) === String(numericStudentId))
+      ) {
+        setSelectedStudent((prev) =>
+          prev ? { ...prev, is_onboarded: true, onboarded_at: prev.onboarded_at || nowIso } : null
+        );
+      }
+
+      if (!wasAlreadyOnboarded) {
+        setStudentStats((prev) => ({
+          ...prev,
+          onboarded: (prev.onboarded ?? 0) + 1,
+          pending_onboarding: Math.max(0, (prev.pending_onboarding ?? 1) - 1),
+        }));
+      }
+
       fetchStudentsFromApi();
+      fetchStudentStats();
     } catch (err: any) {
       console.error("Error onboarding guardian:", err);
       setOnboardGuardianError(err?.message || "An unexpected error occurred.");
     } finally {
       setIsOnboardingGuardianLoading(false);
     }
+  };
+
+  const openLinkParentModal = (student?: any) => {
+    setLinkParentStudent(student || null);
+    setIsLinkParentOpen(true);
+  };
+
+  const handleLinkParentSuccess = (linkedChild: any, message: string) => {
+    if (linkedChild?.id) {
+      const linkedIdStr = String(linkedChild.id);
+      setBookings((prev) =>
+        prev.map((b) =>
+          String(b.id) === linkedIdStr || String(b.student_id) === linkedIdStr
+            ? {
+                ...b,
+                parent: linkedChild.parent_name || b.parent,
+                guardian_email: linkedChild.guardian_email ?? b.guardian_email,
+                email: linkedChild.guardian_email || linkedChild.email || b.email,
+                student: linkedChild.student_name || b.student,
+                username: linkedChild.username ?? b.username,
+                phone: linkedChild.phone || b.phone,
+                subjects: Array.isArray(linkedChild.subjects) ? linkedChild.subjects : b.subjects,
+                level: linkedChild.level || b.level,
+                status: linkedChild.status || b.status,
+                rawStatus: linkedChild.status || b.rawStatus,
+                is_onboarded: Boolean(linkedChild.is_onboarded || linkedChild.onboarded_at),
+                onboarded_at: linkedChild.onboarded_at ?? b.onboarded_at,
+              }
+            : b
+        )
+      );
+
+      if (
+        selectedStudent &&
+        (String(selectedStudent.id) === linkedIdStr || String(selectedStudent.student_id) === linkedIdStr)
+      ) {
+        setSelectedStudent((prev) =>
+          prev
+            ? {
+                ...prev,
+                parent_name: linkedChild.parent_name || prev.parent_name,
+                guardian_email: linkedChild.guardian_email ?? prev.guardian_email,
+                student_name: linkedChild.student_name || prev.student_name,
+                username: linkedChild.username ?? prev.username,
+                email: linkedChild.guardian_email || linkedChild.email || prev.email,
+                phone: linkedChild.phone || prev.phone,
+                subjects: Array.isArray(linkedChild.subjects) ? linkedChild.subjects : prev.subjects,
+                level: linkedChild.level || prev.level,
+                status: linkedChild.status || prev.status,
+                is_onboarded: Boolean(linkedChild.is_onboarded || linkedChild.onboarded_at),
+                onboarded_at: linkedChild.onboarded_at ?? prev.onboarded_at,
+              }
+            : null
+        );
+      }
+    }
+
+    showToast(message);
+    fetchStudentsFromApi();
+    fetchStudentStats();
   };
 
   const openMatchModal = async () => {
@@ -2952,15 +3067,22 @@ export default function AdminDashboard() {
     `${t.name} ${t.school} ${t.subject}`.toLowerCase().includes(searchTutors.toLowerCase())
   );
   const filteredBookings = bookings.filter((b) => {
-    const matchesSearch = `${b.parent} ${b.student} ${b.subject} ${b.status} ${b.email} ${b.phone}`
+    const matchesSearch = `${b.parent} ${b.student} ${b.username || ""} ${b.subject} ${b.status} ${b.email} ${b.phone}`
       .toLowerCase()
       .includes(searchBookings.toLowerCase());
     const matchesStatus =
       studentStatusFilter === "all" ||
-      b.rawStatus === studentStatusFilter ||
-      b.status === studentStatusFilter;
+      (studentStatusFilter === "pending_onboarding"
+        ? !b.is_onboarded && b.rawStatus !== "cancelled" && b.status !== "cancelled"
+        : studentStatusFilter === "onboarded"
+        ? Boolean(b.is_onboarded)
+        : b.rawStatus === studentStatusFilter || b.status === studentStatusFilter);
     return matchesSearch && matchesStatus;
   });
+
+  const onboardedBookings = bookings.filter(
+    (b) => Boolean(b.is_onboarded || b.onboarded_at) && b.rawStatus !== "cancelled" && b.status !== "cancelled"
+  );
 
   const newInquiries = bookings.filter((b) => b.status === "New Inquiry" || b.status === "pending_match").length;
 
@@ -3023,121 +3145,6 @@ export default function AdminDashboard() {
       </div>
     );
   }
-
-  /* ── Admin Operational Data Wipe Handlers (POST /api/admin/data-wipe/request-code & DELETE /api/admin/data-wipe) ── */
-  const handleRequestWipeCode = async () => {
-    setWipeError(null);
-    setIsRequestingWipeCode(true);
-    try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
-      const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/data-wipe/request-code`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        if (res.status === 429) {
-          setWipeError(data?.message || "Too many requests — please wait before requesting another verification code.");
-        } else if (res.status === 403) {
-          setWipeError("Forbidden — only Administrators have permission to wipe operational data.");
-        } else {
-          setWipeError(data?.message || `Failed to request verification code (HTTP ${res.status}).`);
-        }
-        return;
-      }
-
-      setRequestCodeMessage(data?.message || "Verification code sent to your registered email address.");
-      setRequestCodeEmail(data?.email || null);
-      setRequestCodeExpiry(data?.expires_in_minutes || 15);
-      setDataWipeStep("code_sent");
-      showToast("Verification code sent to your admin email!");
-    } catch (err: any) {
-      console.error("Error requesting wipe code:", err);
-      setWipeError("Network error. Unable to connect to backend server.");
-    } finally {
-      setIsRequestingWipeCode(false);
-    }
-  };
-
-  const handleExecuteDataWipe = async () => {
-    setWipeError(null);
-    if (!wipeCode || wipeCode.trim().length !== 6) {
-      setWipeError("Please enter the 6-digit verification code sent to your email.");
-      return;
-    }
-    if (wipeConfirmText.trim() !== "WIPE_DATA") {
-      setWipeError('You must type "WIPE_DATA" in uppercase to confirm.');
-      return;
-    }
-
-    setIsWipingData(true);
-    try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
-      const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/data-wipe`, {
-        method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          confirm: "WIPE_DATA",
-          code: wipeCode.trim(),
-          wipe_storage: wipeStorage,
-        }),
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        if (res.status === 400) {
-          setWipeError(data?.message || 'Missing or invalid confirmation string. Must be "WIPE_DATA".');
-        } else if (res.status === 422) {
-          const firstErr = data?.errors ? (Object.values(data.errors).flat()[0] as string) : null;
-          setWipeError(firstErr || data?.message || "Invalid or expired verification code.");
-        } else if (res.status === 403) {
-          setWipeError("Forbidden — only Administrators have permission to wipe data.");
-        } else {
-          setWipeError(data?.message || `Failed to wipe data (HTTP ${res.status}).`);
-        }
-        return;
-      }
-
-      setWipeSuccessSummary(data);
-      setDataWipeStep("wiped");
-      showToast("Operational data wiped successfully! Admin accounts preserved.");
-
-      // Reset in-memory state & re-fetch
-      setApplicants([]);
-      setTutors([]);
-      setBookings([]);
-      fetchTutorsFromApi();
-      fetchStudentsFromApi();
-      fetchTutorStats();
-      fetchStudentStats();
-    } catch (err: any) {
-      console.error("Error executing data wipe:", err);
-      setWipeError("Network error. Unable to connect to backend server.");
-    } finally {
-      setIsWipingData(false);
-    }
-  };
-
-  const handleResetWipeState = () => {
-    setDataWipeStep("initial");
-    setWipeCode("");
-    setWipeConfirmText("");
-    setWipeError(null);
-    setWipeSuccessSummary(null);
-  };
 
   /* ── Dashboard ── */
   const navItems: { tab: NavTab; icon: React.ReactNode; label: string; badge?: number }[] = [
@@ -3523,21 +3530,38 @@ export default function AdminDashboard() {
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-                    {bookings.slice(0, 4).map((b) => (
-                      <div key={b.id} className="table-row" style={{ display: "flex", alignItems: "center", gap: "0.85rem", padding: "0.6rem 0.75rem", borderRadius: "8px", border: "1px solid #f1f5f9" }}>
-                        <div style={{ width: "34px", height: "34px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "0.88rem", flexShrink: 0 }}>
-                          {b.parent.charAt(0)}
+                    {bookings.slice(0, 4).map((b) => {
+                      const isOnboarded = Boolean(b.is_onboarded || b.onboarded_at);
+                      const isCancelled = b.rawStatus === "cancelled" || b.status === "cancelled";
+                      return (
+                        <div
+                          key={b.id}
+                          className="table-row"
+                          onClick={() => openStudentDetail(b.id, b)}
+                          style={{ display: "flex", alignItems: "center", gap: "0.85rem", padding: "0.6rem 0.75rem", borderRadius: "8px", border: "1px solid #f1f5f9", cursor: "pointer" }}
+                        >
+                          <div style={{ width: "34px", height: "34px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "0.88rem", flexShrink: 0 }}>
+                            {b.parent.charAt(0)}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: "0.83rem", color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{b.parent}</div>
+                            <div style={{ fontSize: "0.73rem", color: "#64748b" }}>{b.student} · {b.subject}</div>
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.15rem", flexShrink: 0 }}>
+                            {!isOnboarded && !isCancelled ? (
+                              <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", background: "#eef2ff", color: "#4338ca" }}>
+                                Pending Onboarding
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", ...(statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569" }) }}>
+                                {(statusStyle[b.status]?.label) || b.status}
+                              </span>
+                            )}
+                            <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>{b.date}</span>
+                          </div>
                         </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: "0.83rem", color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{b.parent}</div>
-                          <div style={{ fontSize: "0.73rem", color: "#64748b" }}>{b.student} \u00b7 {b.subject}</div>
-                        </div>
-                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.15rem", flexShrink: 0 }}>
-                          <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", ...statusStyle[b.status] }}>{b.status}</span>
-                          <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>{b.date}</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -3933,9 +3957,10 @@ export default function AdminDashboard() {
                 <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
                   {[
                     { id: "all", label: `All (${bookings.length})` },
+                    { id: "pending_onboarding", label: `Pending Onboarding (${studentStats.pending_onboarding ?? bookings.filter((b) => !b.is_onboarded && b.rawStatus !== "cancelled").length})` },
+                    { id: "onboarded", label: `Onboarded (${studentStats.onboarded ?? bookings.filter((b) => b.is_onboarded).length})` },
                     { id: "pending_match", label: `Pending Match (${studentStats.pending_match || 0})` },
                     { id: "matched", label: `Matched (${studentStats.matched || 0})` },
-                    { id: "completed", label: `Completed (${studentStats.total ? studentStats.total - (studentStats.pending_match + studentStats.matched + studentStats.cancelled) : 0})` },
                     { id: "cancelled", label: `Cancelled (${studentStats.cancelled || 0})` },
                   ].map((tab) => (
                     <button
@@ -3956,6 +3981,25 @@ export default function AdminDashboard() {
                       {tab.label}
                     </button>
                   ))}
+                  <button
+                    onClick={() => openLinkParentModal()}
+                    style={{
+                      background: "#eff6ff",
+                      border: "1px solid #bfdbfe",
+                      borderRadius: "8px",
+                      padding: "0.35rem 0.7rem",
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                      fontSize: "0.75rem",
+                      color: "#1d4ed8",
+                      fontWeight: 700,
+                    }}
+                    title="Connect an existing student record to an existing parent account"
+                  >
+                    <Link2 size={13} /> Link Existing Parent
+                  </button>
                   <button
                     onClick={() => fetchStudentsFromApi()}
                     style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.35rem 0.65rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.3rem", fontSize: "0.75rem", color: "#64748b", fontWeight: 600 }}
@@ -3995,6 +4039,8 @@ export default function AdminDashboard() {
                       </thead>
                       <tbody>
                         {filteredBookings.map((b, i) => {
+                          const isOnboarded = Boolean(b.is_onboarded || b.onboarded_at);
+                          const isCancelled = b.rawStatus === "cancelled" || b.status === "cancelled";
                           const currentBadge = statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569", label: b.status };
                           return (
                             <tr
@@ -4005,7 +4051,14 @@ export default function AdminDashboard() {
                             >
                               <td style={{ padding: "0.85rem 1rem", fontSize: "0.72rem", fontWeight: 700, color: "#64748b", fontFamily: "monospace" }}>#{b.id}</td>
                               <td style={{ padding: "0.85rem 1rem" }}>
-                                <div style={{ fontWeight: 700, fontSize: "0.84rem", color: "#0f172a" }}>{b.student}</div>
+                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                                  <span style={{ fontWeight: 700, fontSize: "0.84rem", color: "#0f172a" }}>{b.student}</span>
+                                  {b.username && (
+                                    <span style={{ fontSize: "0.68rem", fontWeight: 700, fontFamily: "monospace", color: "#0284c7", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "9999px", padding: "0.08rem 0.45rem" }}>
+                                      @{b.username}
+                                    </span>
+                                  )}
+                                </div>
                                 <div style={{ fontSize: "0.73rem", color: "#64748b" }}>Parent: {b.parent}</div>
                               </td>
                               <td style={{ padding: "0.85rem 1rem" }}>
@@ -4013,27 +4066,54 @@ export default function AdminDashboard() {
                                 <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>{b.level}</div>
                               </td>
                               <td style={{ padding: "0.85rem 1rem" }}>
-                                <div style={{ fontSize: "0.78rem", color: "#0f172a", fontWeight: 500 }}>{b.email}</div>
+                                <div style={{ fontSize: "0.78rem", color: "#0f172a", fontWeight: 500 }}>{b.guardian_email || b.email || "—"}</div>
                                 <div style={{ fontSize: "0.72rem", color: "#64748b" }}>{b.phone}</div>
                               </td>
                               <td style={{ padding: "0.85rem 1rem" }}>
-                                <span
-                                  style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: "0.3rem",
-                                    fontSize: "0.72rem",
-                                    fontWeight: 700,
-                                    padding: "0.25rem 0.65rem",
-                                    borderRadius: "20px",
-                                    background: currentBadge.bg,
-                                    color: currentBadge.color,
-                                    border: "1px solid rgba(0,0,0,0.06)",
-                                    whiteSpace: "nowrap",
-                                  }}
-                                >
-                                  {currentBadge.label || (b.status ? b.status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Pending Match")}
-                                </span>
+                                {!isOnboarded && !isCancelled ? (
+                                  <span
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: "0.3rem",
+                                      fontSize: "0.72rem",
+                                      fontWeight: 700,
+                                      padding: "0.25rem 0.65rem",
+                                      borderRadius: "20px",
+                                      background: "#eef2ff",
+                                      color: "#4338ca",
+                                      border: "1px solid #c7d2fe",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    Pending Onboarding
+                                  </span>
+                                ) : (
+                                  <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", alignItems: "flex-start" }}>
+                                    <span
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "0.3rem",
+                                        fontSize: "0.72rem",
+                                        fontWeight: 700,
+                                        padding: "0.25rem 0.65rem",
+                                        borderRadius: "20px",
+                                        background: currentBadge.bg,
+                                        color: currentBadge.color,
+                                        border: "1px solid rgba(0,0,0,0.06)",
+                                        whiteSpace: "nowrap",
+                                      }}
+                                    >
+                                      {currentBadge.label || (b.status ? b.status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Pending Match")}
+                                    </span>
+                                    {isOnboarded && !isCancelled && (
+                                      <span style={{ fontSize: "0.66rem", color: "#059669", fontWeight: 700 }}>
+                                        ✓ Onboarded
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                                 {/* Compact tutor pills below status */}
                                 {Array.isArray(b.assignedTutors) && b.assignedTutors.length > 0 && (
                                   <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem", marginTop: "0.35rem" }}>
@@ -4066,25 +4146,69 @@ export default function AdminDashboard() {
                                   >
                                     <Eye size={12} /> View Profile
                                   </button>
-                                  <button
-                                    onClick={() => openTimetableModal(b)}
-                                    title="Manage recurring timetable & generated calendar sessions"
-                                    style={{
-                                      background: "#f0f9ff",
-                                      border: "1px solid #bae6fd",
-                                      color: "#0284c7",
-                                      borderRadius: "6px",
-                                      padding: "0.3rem 0.65rem",
-                                      fontSize: "0.75rem",
-                                      fontWeight: 700,
-                                      cursor: "pointer",
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: "0.3rem",
-                                    }}
-                                  >
-                                    <Calendar size={12} /> Timetable
-                                  </button>
+                                  {!isCancelled && !isOnboarded && (
+                                    <button
+                                      onClick={() => openOnboardGuardianModal(b)}
+                                      title="Onboard student and guardian to unlock tutor matching and timetables"
+                                      style={{
+                                        background: "#eef2ff",
+                                        border: "1px solid #c7d2fe",
+                                        color: "#4338ca",
+                                        borderRadius: "6px",
+                                        padding: "0.3rem 0.65rem",
+                                        fontSize: "0.75rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "0.3rem",
+                                      }}
+                                    >
+                                      <ShieldCheck size={12} /> Onboard
+                                    </button>
+                                  )}
+                                  {!isCancelled && isOnboarded && (
+                                    <button
+                                      onClick={() => openTimetableModal(b)}
+                                      title="Manage recurring timetable & generated calendar sessions"
+                                      style={{
+                                        background: "#f0f9ff",
+                                        border: "1px solid #bae6fd",
+                                        color: "#0284c7",
+                                        borderRadius: "6px",
+                                        padding: "0.3rem 0.65rem",
+                                        fontSize: "0.75rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "0.3rem",
+                                      }}
+                                    >
+                                      <Calendar size={12} /> Timetable
+                                    </button>
+                                  )}
+                                  {!isCancelled && (
+                                    <button
+                                      onClick={() => openLinkParentModal(b)}
+                                      title="Link student to an existing parent account"
+                                      style={{
+                                        background: "#eff6ff",
+                                        border: "1px solid #bfdbfe",
+                                        color: "#1d4ed8",
+                                        borderRadius: "6px",
+                                        padding: "0.3rem 0.65rem",
+                                        fontSize: "0.75rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "0.3rem",
+                                      }}
+                                    >
+                                      <Link2 size={12} /> Link Parent
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -4117,11 +4241,11 @@ export default function AdminDashboard() {
                     <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
                       <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#475569" }}>Select Student:</span>
                       <select
-                        value={selectedStudentForSessionsTab || (bookings.length > 0 ? bookings[0].id : "")}
+                        value={selectedStudentForSessionsTab || (onboardedBookings.length > 0 ? onboardedBookings[0].id : "")}
                         onChange={(e) => {
                           const val = e.target.value;
                           setSelectedStudentForSessionsTab(val);
-                          const st = bookings.find((b) => String(b.id) === String(val));
+                          const st = onboardedBookings.find((b) => String(b.id) === String(val));
                           if (st) {
                             openTimetableModal(st);
                           }
@@ -4138,19 +4262,23 @@ export default function AdminDashboard() {
                           cursor: "pointer",
                         }}
                       >
-                        {bookings.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            #{b.id} - {b.student} ({b.parent})
-                          </option>
-                        ))}
+                        {onboardedBookings.length === 0 ? (
+                          <option value="">No onboarded students yet</option>
+                        ) : (
+                          onboardedBookings.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              #{b.id} - {b.student} ({b.parent})
+                            </option>
+                          ))
+                        )}
                       </select>
                     </div>
 
-                    {bookings.length > 0 && (
+                    {onboardedBookings.length > 0 && (
                       <button
                         onClick={() => {
-                          const targetId = selectedStudentForSessionsTab || bookings[0].id;
-                          const st = bookings.find((b) => String(b.id) === String(targetId));
+                          const targetId = selectedStudentForSessionsTab || onboardedBookings[0].id;
+                          const st = onboardedBookings.find((b) => String(b.id) === String(targetId));
                           if (st) openTimetableModal(st);
                         }}
                         style={{
@@ -4175,15 +4303,23 @@ export default function AdminDashboard() {
               </div>
 
               {/* Quick Students Grid with direct Timetable buttons */}
-              {bookings.length === 0 ? (
+              {onboardedBookings.length === 0 ? (
                 <div className="dash-card" style={{ padding: "3rem 2rem", textAlign: "center" }}>
                   <Calendar size={36} color="#94a3b8" style={{ marginBottom: "0.5rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.25rem" }}>No Students Found</p>
-                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: 0 }}>Register students to assign lesson timetables and calendar sessions.</p>
+                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.25rem" }}>No Onboarded Students Found</p>
+                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0 0 0.85rem" }}>
+                    Onboard registered students in the Students tab first before setting up timetables and calendar sessions.
+                  </p>
+                  <button
+                    onClick={() => setActiveTab("bookings")}
+                    style={{ padding: "0.45rem 1rem", background: "linear-gradient(135deg,#6366f1,#4f46e5)", color: "#fff", border: "none", borderRadius: "8px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                  >
+                    Go to Student Registrations
+                  </button>
                 </div>
               ) : (
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "1rem" }}>
-                  {bookings.map((b) => (
+                  {onboardedBookings.map((b) => (
                     <div
                       key={b.id}
                       className="dash-card"
@@ -5781,978 +5917,39 @@ export default function AdminDashboard() {
 
           {/* ── Operational Data Wipe Tab (Admin Management) ── */}
           {activeTab === "data_wipe" && (
-            <div className="page-enter" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-              {/* Header Banner */}
-              <div
-                style={{
-                  background: "#fff",
-                  borderRadius: "12px",
-                  border: "1px solid #e2e8f0",
-                  padding: "1.35rem 1.6rem",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "1rem",
-                  boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
-                }}
-              >
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                    <div
-                      style={{
-                        width: "36px",
-                        height: "36px",
-                        borderRadius: "8px",
-                        background: "#fef2f2",
-                        border: "1px solid #fecaca",
-                        color: "#dc2626",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <Trash2 size={20} />
-                    </div>
-                    <div>
-                      <h2 style={{ fontSize: "1.15rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                        Admin Operational Data Wipe
-                      </h2>
-                      <p style={{ fontSize: "0.78rem", color: "#64748b", margin: "0.2rem 0 0 0" }}>
-                        Clean out entered operational business data with 2-step email code verification while permanently preserving all administrator accounts.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.35rem",
-                      background: "#ecfdf5",
-                      color: "#059669",
-                      border: "1px solid #a7f3d0",
-                      fontSize: "0.74rem",
-                      fontWeight: 700,
-                      padding: "0.3rem 0.65rem",
-                      borderRadius: "6px",
-                    }}
-                  >
-                    <ShieldCheck size={14} />
-                    <span>Admin Accounts Preserved</span>
-                  </span>
-                </div>
-              </div>
-
-              {/* Two Column Layout: Scope & Execution */}
-              <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.3fr", gap: "1.25rem", alignItems: "start" }}>
-                {/* Left Card: Scope & Protection Guarantee */}
-                <div
-                  style={{
-                    background: "#fff",
-                    borderRadius: "12px",
-                    border: "1px solid #e2e8f0",
-                    padding: "1.5rem",
-                    boxShadow: "0 1px 3px rgba(0,0,0,0.03)",
-                  }}
-                >
-                  <h3 style={{ fontSize: "0.95rem", fontWeight: 800, color: "#0f172a", margin: "0 0 1rem 0" }}>
-                    Data Wipe Scope & Policy
-                  </h3>
-
-                  {/* Guaranteed Safe */}
-                  <div
-                    style={{
-                      background: "#f0fdf4",
-                      border: "1px solid #bbf7d0",
-                      borderRadius: "8px",
-                      padding: "0.85rem 1rem",
-                      marginBottom: "1.25rem",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", color: "#166534", fontWeight: 700, fontSize: "0.82rem", marginBottom: "0.35rem" }}>
-                      <CheckCircle2 size={16} />
-                      <span>Permanently Preserved (Never Deleted)</span>
-                    </div>
-                    <ul style={{ margin: 0, paddingLeft: "1.25rem", fontSize: "0.78rem", color: "#15803d", lineHeight: 1.6 }}>
-                      <li><strong>Your Administrator account</strong> (credentials & login remain active)</li>
-                      <li>All other Admin and Super Admin accounts</li>
-                      <li>System configuration, core tables, and authentication secrets</li>
-                    </ul>
-                  </div>
-
-                  {/* What is Deleted */}
-                  <div
-                    style={{
-                      background: "#fff1f2",
-                      border: "1px solid #fecdd3",
-                      borderRadius: "8px",
-                      padding: "0.85rem 1rem",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", color: "#9f1239", fontWeight: 700, fontSize: "0.82rem", marginBottom: "0.35rem" }}>
-                      <AlertCircle size={16} />
-                      <span>Operational Data Deleted (Irreversible)</span>
-                    </div>
-                    <ul style={{ margin: 0, paddingLeft: "1.25rem", fontSize: "0.78rem", color: "#be123c", lineHeight: 1.6 }}>
-                      <li><strong>Tutors:</strong> User accounts, profiles, qualifications & subjects</li>
-                      <li><strong>Students:</strong> User accounts, registrations, profiles & parent links</li>
-                      <li><strong>Parents:</strong> Associated guardian user accounts</li>
-                      <li><strong>Timetables:</strong> Schedules, session history, attendances & change requests</li>
-                      <li><strong>Reports:</strong> Lesson progress reports & session feedback</li>
-                      <li><strong>Assignments:</strong> Homework tasks, submissions & grading</li>
-                      <li><strong>Chats:</strong> Conversations, messages, attachments & reactions</li>
-                      <li><strong>Notifications:</strong> In-app alerts and notifications</li>
-                      <li><strong>Uploaded Storage:</strong> Photos and documents (optional)</li>
-                    </ul>
-                  </div>
-                </div>
-
-                {/* Right Card: Multi-Step Verification & Trigger */}
-                <div
-                  style={{
-                    background: "#fff",
-                    borderRadius: "12px",
-                    border: "1px solid #e2e8f0",
-                    padding: "1.5rem",
-                    boxShadow: "0 1px 3px rgba(0,0,0,0.03)",
-                  }}
-                >
-                  {/* Step 1: Request Code */}
-                  {dataWipeStep === "initial" && (
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
-                        <span style={{ width: "24px", height: "24px", borderRadius: "50%", background: "#0d9488", color: "#fff", fontSize: "0.78rem", fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center" }}>1</span>
-                        <h3 style={{ fontSize: "0.95rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                          Request Verification Code
-                        </h3>
-                      </div>
-
-                      <p style={{ fontSize: "0.82rem", color: "#64748b", lineHeight: 1.5, margin: "0 0 1.25rem 0" }}>
-                        To protect against unauthorized or accidental deletions, a secure 6-digit one-time code will be dispatched to your registered administrator email address.
-                      </p>
-
-                      {wipeError && (
-                        <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px", padding: "0.75rem", color: "#dc2626", fontSize: "0.8rem", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                          <AlertCircle size={16} style={{ flexShrink: 0 }} />
-                          <span>{wipeError}</span>
-                        </div>
-                      )}
-
-                      <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.85rem 1rem", marginBottom: "1.25rem", display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                        <Mail size={18} color="#0d9488" />
-                        <div>
-                          <div style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 600 }}>Destination Admin Email</div>
-                          <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "#0f172a" }}>
-                            {currentUser?.email || "Authenticated Admin Email"}
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={handleRequestWipeCode}
-                        disabled={isRequestingWipeCode}
-                        style={{
-                          width: "100%",
-                          padding: "0.75rem 1.25rem",
-                          borderRadius: "8px",
-                          border: "none",
-                          background: isRequestingWipeCode ? "#94a3b8" : "#0d9488",
-                          color: "#fff",
-                          fontWeight: 700,
-                          fontSize: "0.88rem",
-                          cursor: isRequestingWipeCode ? "not-allowed" : "pointer",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: "0.45rem",
-                          transition: "background 0.15s ease",
-                        }}
-                      >
-                        <Key size={16} />
-                        <span>{isRequestingWipeCode ? "Requesting Code..." : "Send Verification Code to Admin Email"}</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Step 2: Enter Code & Confirm */}
-                  {dataWipeStep === "code_sent" && (
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
-                        <span style={{ width: "24px", height: "24px", borderRadius: "50%", background: "#dc2626", color: "#fff", fontSize: "0.78rem", fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center" }}>2</span>
-                        <h3 style={{ fontSize: "0.95rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                          Confirm Operational Wipe
-                        </h3>
-                      </div>
-
-                      {/* Code sent notice */}
-                      <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "8px", padding: "0.75rem 0.9rem", marginBottom: "1.25rem", fontSize: "0.8rem", color: "#166534" }}>
-                        <div style={{ fontWeight: 700, marginBottom: "0.2rem" }}>
-                          ✓ Verification code sent!
-                        </div>
-                        <div>
-                          Check your email inbox ({requestCodeEmail || "registered address"}). The 6-digit code expires in {requestCodeExpiry || 15} minutes.
-                        </div>
-                      </div>
-
-                      {wipeError && (
-                        <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px", padding: "0.75rem", color: "#dc2626", fontSize: "0.8rem", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                          <AlertCircle size={16} style={{ flexShrink: 0 }} />
-                          <span>{wipeError}</span>
-                        </div>
-                      )}
-
-                      {/* 6-Digit Code */}
-                      <div style={{ marginBottom: "1rem" }}>
-                        <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                          6-Digit Verification Code *
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={6}
-                          placeholder="e.g. 123456"
-                          value={wipeCode}
-                          onChange={(e) => setWipeCode(e.target.value.replace(/\D/g, ""))}
-                          style={{
-                            width: "100%",
-                            padding: "0.65rem 0.9rem",
-                            borderRadius: "7px",
-                            border: "1.5px solid #cbd5e1",
-                            fontSize: "1.1rem",
-                            fontWeight: 700,
-                            letterSpacing: "0.25em",
-                            textAlign: "center",
-                            outline: "none",
-                            boxSizing: "border-box",
-                            fontFamily: "monospace",
-                          }}
-                        />
-                      </div>
-
-                      {/* Confirmation String */}
-                      <div style={{ marginBottom: "1rem" }}>
-                        <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                          Type <span style={{ color: "#dc2626" }}>"WIPE_DATA"</span> to confirm *
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="WIPE_DATA"
-                          value={wipeConfirmText}
-                          onChange={(e) => setWipeConfirmText(e.target.value)}
-                          style={{
-                            width: "100%",
-                            padding: "0.6rem 0.85rem",
-                            borderRadius: "7px",
-                            border: "1.5px solid #cbd5e1",
-                            fontSize: "0.9rem",
-                            fontWeight: 700,
-                            outline: "none",
-                            boxSizing: "border-box",
-                          }}
-                        />
-                      </div>
-
-                      {/* Wipe Storage Checkbox */}
-                      <div style={{ marginBottom: "1.5rem" }}>
-                        <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.82rem", color: "#334155", cursor: "pointer", fontWeight: 600 }}>
-                          <input
-                            type="checkbox"
-                            checked={wipeStorage}
-                            onChange={(e) => setWipeStorage(e.target.checked)}
-                            style={{ width: "16px", height: "16px", accentColor: "#dc2626" }}
-                          />
-                          <span>Also delete uploaded avatars, files, and stored attachments</span>
-                        </label>
-                      </div>
-
-                      {/* Action buttons */}
-                      <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
-                        <button
-                          type="button"
-                          onClick={handleExecuteDataWipe}
-                          disabled={isWipingData || wipeCode.length !== 6 || wipeConfirmText.trim() !== "WIPE_DATA"}
-                          style={{
-                            width: "100%",
-                            padding: "0.75rem 1.25rem",
-                            borderRadius: "8px",
-                            border: "none",
-                            background: isWipingData || wipeCode.length !== 6 || wipeConfirmText.trim() !== "WIPE_DATA" ? "#94a3b8" : "#dc2626",
-                            color: "#fff",
-                            fontWeight: 700,
-                            fontSize: "0.88rem",
-                            cursor: isWipingData || wipeCode.length !== 6 || wipeConfirmText.trim() !== "WIPE_DATA" ? "not-allowed" : "pointer",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            gap: "0.45rem",
-                          }}
-                        >
-                          <Trash2 size={16} />
-                          <span>{isWipingData ? "Wiping Operational Data..." : "Permanently Wipe Operational Data"}</span>
-                        </button>
-
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.25rem" }}>
-                          <button
-                            type="button"
-                            onClick={handleRequestWipeCode}
-                            disabled={isRequestingWipeCode}
-                            style={{ background: "none", border: "none", color: "#0d9488", fontSize: "0.78rem", fontWeight: 600, cursor: "pointer", padding: 0 }}
-                          >
-                            Resend code
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleResetWipeState}
-                            style={{ background: "none", border: "none", color: "#64748b", fontSize: "0.78rem", fontWeight: 600, cursor: "pointer", padding: 0 }}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Step 3: Success Summary */}
-                  {dataWipeStep === "wiped" && (
-                    <div style={{ textAlign: "center", padding: "1rem 0" }}>
-                      <div
-                        style={{
-                          width: "52px",
-                          height: "52px",
-                          borderRadius: "50%",
-                          background: "#ecfdf5",
-                          border: "2px solid #a7f3d0",
-                          color: "#059669",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          margin: "0 auto 1rem",
-                        }}
-                      >
-                        <CheckCircle2 size={32} />
-                      </div>
-
-                      <h3 style={{ fontSize: "1.15rem", fontWeight: 800, color: "#0f172a", margin: "0 0 0.35rem" }}>
-                        Data Wiped Successfully!
-                      </h3>
-                      <p style={{ fontSize: "0.82rem", color: "#64748b", margin: "0 0 1.25rem 0" }}>
-                        All operational data has been deleted from the database. Administrator accounts were safely preserved.
-                      </p>
-
-                      {/* Breakdown Stats */}
-                      {wipeSuccessSummary?.summary && (
-                        <div
-                          style={{
-                            background: "#f8fafc",
-                            border: "1px solid #e2e8f0",
-                            borderRadius: "10px",
-                            padding: "1rem",
-                            marginBottom: "1.25rem",
-                            textAlign: "left",
-                          }}
-                        >
-                          <div style={{ fontSize: "0.74rem", fontWeight: 800, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "0.75rem" }}>
-                            Deletion Summary
-                          </div>
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem", fontSize: "0.8rem" }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px dashed #e2e8f0", paddingBottom: "0.25rem" }}>
-                              <span style={{ color: "#64748b" }}>Tutors Deleted:</span>
-                              <strong>{wipeSuccessSummary.summary.tutors_deleted ?? 0}</strong>
-                            </div>
-                            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px dashed #e2e8f0", paddingBottom: "0.25rem" }}>
-                              <span style={{ color: "#64748b" }}>Students Deleted:</span>
-                              <strong>{wipeSuccessSummary.summary.students_deleted ?? 0}</strong>
-                            </div>
-                            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px dashed #e2e8f0", paddingBottom: "0.25rem" }}>
-                              <span style={{ color: "#64748b" }}>Parents Deleted:</span>
-                              <strong>{wipeSuccessSummary.summary.parents_deleted ?? 0}</strong>
-                            </div>
-                            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px dashed #e2e8f0", paddingBottom: "0.25rem" }}>
-                              <span style={{ color: "#64748b" }}>Sessions Deleted:</span>
-                              <strong>{wipeSuccessSummary.summary.sessions_deleted ?? 0}</strong>
-                            </div>
-                            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px dashed #e2e8f0", paddingBottom: "0.25rem" }}>
-                              <span style={{ color: "#64748b" }}>Assignments:</span>
-                              <strong>{wipeSuccessSummary.summary.assignments_deleted ?? 0}</strong>
-                            </div>
-                            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px dashed #e2e8f0", paddingBottom: "0.25rem" }}>
-                              <span style={{ color: "#64748b" }}>Messages:</span>
-                              <strong>{wipeSuccessSummary.summary.messages_deleted ?? 0}</strong>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleResetWipeState();
-                          setActiveTab("overview");
-                        }}
-                        style={{
-                          padding: "0.65rem 1.5rem",
-                          borderRadius: "8px",
-                          border: "none",
-                          background: "#0d9488",
-                          color: "#fff",
-                          fontWeight: 700,
-                          fontSize: "0.85rem",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Return to Overview Dashboard
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+            <DataWipeTab
+              currentUserEmail={currentUser?.email}
+              getBackendApiUrl={getBackendApiUrl}
+              showToast={showToast}
+              onWipeComplete={() => {
+                setApplicants([]);
+                setTutors([]);
+                setBookings([]);
+                fetchTutorsFromApi();
+                fetchStudentsFromApi();
+                fetchTutorStats();
+                fetchStudentStats();
+              }}
+              onReturnOverview={() => setActiveTab("overview")}
+            />
           )}
 
         </main>
       </div>
 
       {/* ── Enroll New Tutor Modal (Admin POST /api/admin/tutors) ── */}
-      {isAddTutorOpen && (
-        <div
-          onClick={() => !isEnrollingTutor && setIsAddTutorOpen(false)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15,23,42,0.65)",
-            backdropFilter: "blur(4px)",
-            zIndex: 1000,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "1rem",
-            animation: "fadeUp 0.2s ease",
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "#fff",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "600px",
-              maxHeight: "90vh",
-              overflow: "hidden",
-              boxShadow: "0 25px 60px rgba(0,0,0,0.3)",
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
-            {/* Header */}
-            <div
-              style={{
-                background: "linear-gradient(135deg,#20b2a4,#0d9488)",
-                padding: "1.2rem 1.5rem",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                color: "#fff",
-                flexShrink: 0,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-                <div
-                  style={{
-                    width: "36px",
-                    height: "36px",
-                    borderRadius: "10px",
-                    background: "rgba(255,255,255,0.2)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <UserPlus size={20} color="#fff" />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800 }}>Enroll New Tutor</h3>
-                  <p style={{ margin: 0, fontSize: "0.75rem", opacity: 0.9 }}>
-                    Onboard tutor &amp; auto-email temporary login credentials
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => !isEnrollingTutor && setIsAddTutorOpen(false)}
-                disabled={isEnrollingTutor}
-                style={{
-                  background: "rgba(255,255,255,0.15)",
-                  border: "none",
-                  borderRadius: "8px",
-                  color: "#fff",
-                  cursor: "pointer",
-                  padding: "0.4rem",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Scrollable Form Body */}
-            <form
-              onSubmit={handleEnrollTutorSubmit}
-              style={{
-                padding: "1.5rem",
-                overflowY: "auto",
-                display: "flex",
-                flexDirection: "column",
-                gap: "1.15rem",
-                boxSizing: "border-box",
-              }}
-            >
-              {/* Error Banner */}
-              {enrollTutorError && (
-                <div
-                  style={{
-                    background: "#fef2f2",
-                    border: "1px solid #fecaca",
-                    borderRadius: "8px",
-                    padding: "0.75rem 1rem",
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: "0.5rem",
-                    fontSize: "0.82rem",
-                    color: "#991b1b",
-                  }}
-                >
-                  <AlertCircle size={16} color="#ef4444" style={{ flexShrink: 0, marginTop: "2px" }} />
-                  <div>{enrollTutorError}</div>
-                </div>
-              )}
-
-              {/* 2-column: Name & Email */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem" }}>
-                <div>
-                  <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.35rem" }}>
-                    Full Name <span style={{ color: "#ef4444" }}>*</span>
-                  </label>
-                  <input
-                    required
-                    placeholder="e.g. John Smith"
-                    value={enrollTutorForm.name}
-                    onChange={(e) => setEnrollTutorForm({ ...enrollTutorForm, name: e.target.value })}
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.75rem",
-                      border: enrollTutorFieldErrors.name ? "1.5px solid #ef4444" : "1.5px solid #d1d5db",
-                      borderRadius: "8px",
-                      fontSize: "0.85rem",
-                      outline: "none",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                  {enrollTutorFieldErrors.name && (
-                    <div style={{ fontSize: "0.73rem", color: "#dc2626", marginTop: "0.2rem" }}>
-                      {enrollTutorFieldErrors.name[0]}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.35rem" }}>
-                    Email Address <span style={{ color: "#ef4444" }}>*</span>
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="john.smith@example.com"
-                    value={enrollTutorForm.email}
-                    onChange={(e) => setEnrollTutorForm({ ...enrollTutorForm, email: e.target.value })}
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.75rem",
-                      border: enrollTutorFieldErrors.email ? "1.5px solid #ef4444" : "1.5px solid #d1d5db",
-                      borderRadius: "8px",
-                      fontSize: "0.85rem",
-                      outline: "none",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                  {enrollTutorFieldErrors.email && (
-                    <div style={{ fontSize: "0.73rem", color: "#dc2626", marginTop: "0.2rem" }}>
-                      {enrollTutorFieldErrors.email[0]}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* 2-column: Phone & Highest Qualification */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem" }}>
-                <div>
-                  <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.35rem" }}>
-                    Phone / WhatsApp <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 400 }}>(Optional)</span>
-                  </label>
-                  <input
-                    type="tel"
-                    placeholder="e.g. +447911123456"
-                    value={enrollTutorForm.phone}
-                    onChange={(e) => setEnrollTutorForm({ ...enrollTutorForm, phone: e.target.value })}
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.75rem",
-                      border: "1.5px solid #d1d5db",
-                      borderRadius: "8px",
-                      fontSize: "0.85rem",
-                      outline: "none",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.35rem" }}>
-                    Highest Qualification <span style={{ color: "#ef4444" }}>*</span>
-                  </label>
-                  <select
-                    required
-                    value={enrollTutorForm.qualification}
-                    onChange={(e) => setEnrollTutorForm({ ...enrollTutorForm, qualification: e.target.value })}
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.75rem",
-                      border: enrollTutorFieldErrors.qualification ? "1.5px solid #ef4444" : "1.5px solid #d1d5db",
-                      borderRadius: "8px",
-                      fontSize: "0.85rem",
-                      outline: "none",
-                      boxSizing: "border-box",
-                      backgroundColor: "#fff",
-                      color: "#1e293b",
-                    }}
-                  >
-                    <option value="">— Select qualification —</option>
-                    {QUALIFICATIONS_LIST.map((q) => (
-                      <option key={q.code} value={q.code}>
-                        {q.code} — {q.name}
-                      </option>
-                    ))}
-                  </select>
-                  {enrollTutorFieldErrors.qualification && (
-                    <div style={{ fontSize: "0.73rem", color: "#dc2626", marginTop: "0.2rem" }}>
-                      {enrollTutorFieldErrors.qualification[0]}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Teaching Subjects */}
-              <div>
-                <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.35rem" }}>
-                  Teaching Subjects <span style={{ color: "#ef4444" }}>*</span>
-                  <span style={{ fontSize: "0.73rem", color: "#64748b", fontWeight: 500, marginLeft: "0.4rem" }}>
-                    (Select all that apply)
-                  </span>
-                </label>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", marginBottom: "0.5rem" }}>
-                  {[
-                    "Mathematics",
-                    "Science",
-                    "English",
-                    "Physics",
-                    "Chemistry",
-                    "Biology",
-                    "Economic",
-                    "Geography",
-                    "Computer science",
-                    "Further Maths",
-                  ].map((sub) => {
-                    const isSelected = enrollTutorForm.subjects.includes(sub);
-                    return (
-                      <button
-                        type="button"
-                        key={sub}
-                        onClick={() => {
-                          setEnrollTutorForm((prev) => {
-                            const next = isSelected
-                              ? prev.subjects.filter((s) => s !== sub)
-                              : [...prev.subjects, sub];
-                            return { ...prev, subjects: next };
-                          });
-                        }}
-                        style={{
-                          padding: "0.3rem 0.65rem",
-                          borderRadius: "20px",
-                          fontSize: "0.76rem",
-                          fontWeight: 700,
-                          border: isSelected ? "1.5px solid #0d9488" : "1px solid #d1d5db",
-                          background: isSelected ? "#f0fdf9" : "#fff",
-                          color: isSelected ? "#0d9488" : "#475569",
-                          cursor: "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "0.3rem",
-                          transition: "all 0.15s ease",
-                        }}
-                      >
-                        {isSelected && <Check size={12} color="#0d9488" />}
-                        <span>{sub}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Add custom subject */}
-                <div style={{ display: "flex", gap: "0.45rem" }}>
-                  <input
-                    type="text"
-                    placeholder="Add custom subject (e.g. Statistics)"
-                    value={enrollCustomSubject}
-                    onChange={(e) => setEnrollCustomSubject(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        const val = enrollCustomSubject.trim();
-                        if (val && !enrollTutorForm.subjects.includes(val)) {
-                          setEnrollTutorForm((prev) => ({ ...prev, subjects: [...prev.subjects, val] }));
-                          setEnrollCustomSubject("");
-                        }
-                      }
-                    }}
-                    style={{
-                      flex: 1,
-                      padding: "0.45rem 0.65rem",
-                      border: "1px solid #d1d5db",
-                      borderRadius: "6px",
-                      fontSize: "0.8rem",
-                      outline: "none",
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const val = enrollCustomSubject.trim();
-                      if (val && !enrollTutorForm.subjects.includes(val)) {
-                        setEnrollTutorForm((prev) => ({ ...prev, subjects: [...prev.subjects, val] }));
-                        setEnrollCustomSubject("");
-                      }
-                    }}
-                    style={{
-                      background: "#f1f5f9",
-                      border: "1px solid #cbd5e1",
-                      borderRadius: "6px",
-                      padding: "0.45rem 0.8rem",
-                      fontSize: "0.78rem",
-                      fontWeight: 700,
-                      color: "#475569",
-                      cursor: "pointer",
-                    }}
-                  >
-                    + Add
-                  </button>
-                </div>
-
-                {enrollTutorFieldErrors.subjects && (
-                  <div style={{ fontSize: "0.73rem", color: "#dc2626", marginTop: "0.3rem" }}>
-                    {enrollTutorFieldErrors.subjects[0]}
-                  </div>
-                )}
-              </div>
-
-              {/* Teaching Levels */}
-              <div>
-                <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.35rem" }}>
-                  Teaching Levels <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 400 }}>(Optional)</span>
-                </label>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
-                  {[
-                    "Year 1-6",
-                    "11 Plus preparation",
-                    "Sat preparation",
-                    "Year 7-11",
-                    "GCSE preparation",
-                    "A level preparation",
-                    "National 5 preparation",
-                  ].map((lvl) => {
-                    const isSelected = enrollTutorForm.levels.includes(lvl);
-                    return (
-                      <button
-                        type="button"
-                        key={lvl}
-                        onClick={() => {
-                          setEnrollTutorForm((prev) => {
-                            const next = isSelected
-                              ? prev.levels.filter((l) => l !== lvl)
-                              : [...prev.levels, lvl];
-                            return { ...prev, levels: next };
-                          });
-                        }}
-                        style={{
-                          padding: "0.3rem 0.65rem",
-                          borderRadius: "20px",
-                          fontSize: "0.75rem",
-                          fontWeight: 700,
-                          border: isSelected ? "1.5px solid #0284c7" : "1px solid #d1d5db",
-                          background: isSelected ? "#f0f9ff" : "#fff",
-                          color: isSelected ? "#0284c7" : "#475569",
-                          cursor: "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "0.3rem",
-                        }}
-                      >
-                        {isSelected && <Check size={12} color="#0284c7" />}
-                        <span>{lvl}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Years of Experience */}
-              <div>
-                <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.35rem" }}>
-                  Years of Experience <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 400 }}>(Optional, numbers only)</span>
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="60"
-                  step="1"
-                  placeholder="e.g. 5"
-                  value={enrollTutorForm.years_of_experience}
-                  onChange={(e) => {
-                    const val = e.target.value.replace(/\D/g, "");
-                    setEnrollTutorForm({ ...enrollTutorForm, years_of_experience: val });
-                  }}
-                  style={{
-                    width: "100%",
-                    padding: "0.55rem 0.75rem",
-                    border: "1.5px solid #d1d5db",
-                    borderRadius: "8px",
-                    fontSize: "0.85rem",
-                    outline: "none",
-                    boxSizing: "border-box",
-                  }}
-                />
-              </div>
-
-              {/* Bio (max 2000 chars) */}
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.35rem" }}>
-                  <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151" }}>
-                    Short Bio <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 400 }}>(Optional, max 2000 characters)</span>
-                  </label>
-                  <span style={{ fontSize: "0.7rem", color: enrollTutorForm.bio.length > 1900 ? "#ef4444" : "#94a3b8" }}>
-                    {enrollTutorForm.bio.length}/2000
-                  </span>
-                </div>
-                <textarea
-                  maxLength={2000}
-                  rows={3}
-                  placeholder="Passionate STEM tutor with experience preparing students for GCSE exams."
-                  value={enrollTutorForm.bio}
-                  onChange={(e) => setEnrollTutorForm({ ...enrollTutorForm, bio: e.target.value })}
-                  style={{
-                    width: "100%",
-                    padding: "0.55rem 0.75rem",
-                    border: "1.5px solid #d1d5db",
-                    borderRadius: "8px",
-                    fontSize: "0.85rem",
-                    outline: "none",
-                    boxSizing: "border-box",
-                    fontFamily: "inherit",
-                    resize: "vertical",
-                  }}
-                />
-              </div>
-
-              {/* Informative Security Notice */}
-              <div
-                style={{
-                  background: "#eff6ff",
-                  border: "1px solid #bfdbfe",
-                  borderRadius: "8px",
-                  padding: "0.75rem 0.9rem",
-                  fontSize: "0.78rem",
-                  color: "#1e40af",
-                  lineHeight: 1.45,
-                  display: "flex",
-                  gap: "0.5rem",
-                }}
-              >
-                <Mail size={16} color="#3b82f6" style={{ flexShrink: 0, marginTop: "2px" }} />
-                <div>
-                  <strong>Automatic Welcome Email:</strong> When enrolled, the tutor will automatically receive an email with their login credentials and a temporary password. Upon their first login, they will be prompted to set their permanent secure password.
-                </div>
-              </div>
-
-              {/* Footer Actions */}
-              <div style={{ display: "flex", gap: "0.75rem", marginTop: "0.5rem", flexShrink: 0 }}>
-                <button
-                  type="submit"
-                  disabled={isEnrollingTutor}
-                  style={{
-                    flex: 1,
-                    padding: "0.75rem",
-                    background: isEnrollingTutor ? "#94a3b8" : "linear-gradient(135deg,#20b2a4,#0d9488)",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "8px",
-                    fontWeight: 800,
-                    fontSize: "0.9rem",
-                    cursor: isEnrollingTutor ? "not-allowed" : "pointer",
-                    pointerEvents: isEnrollingTutor ? "none" : "auto",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "0.45rem",
-                    boxShadow: isEnrollingTutor ? "none" : "0 4px 12px rgba(32,178,164,0.3)",
-                    opacity: isEnrollingTutor ? 0.7 : 1,
-                  }}
-                >
-                  {isEnrollingTutor ? (
-                    <>
-                      <div
-                        style={{
-                          width: "16px",
-                          height: "16px",
-                          border: "2px solid #fff",
-                          borderTopColor: "transparent",
-                          borderRadius: "50%",
-                          animation: "spin 0.7s linear infinite",
-                        }}
-                      />
-                      <span>Enrolling Tutor…</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus size={16} />
-                      <span>Enroll Tutor &amp; Send Credentials</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  disabled={isEnrollingTutor}
-                  onClick={() => setIsAddTutorOpen(false)}
-                  style={{
-                    padding: "0.75rem 1.25rem",
-                    background: "#f1f5f9",
-                    color: "#475569",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    fontWeight: 700,
-                    fontSize: "0.88rem",
-                    cursor: isEnrollingTutor ? "not-allowed" : "pointer",
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <EnrollTutorModal
+        isAddTutorOpen={isAddTutorOpen}
+        setIsAddTutorOpen={setIsAddTutorOpen}
+        isEnrollingTutor={isEnrollingTutor}
+        enrollTutorError={enrollTutorError}
+        enrollTutorFieldErrors={enrollTutorFieldErrors}
+        enrollTutorForm={enrollTutorForm}
+        setEnrollTutorForm={setEnrollTutorForm}
+        enrollCustomSubject={enrollCustomSubject}
+        setEnrollCustomSubject={setEnrollCustomSubject}
+        handleEnrollTutorSubmit={handleEnrollTutorSubmit}
+      />
 
       {/* ── Tutor Profile Detail Modal (GET /api/admin/tutors/{id}) ── */}
       {isDetailOpen && selectedTutor && (
@@ -7375,10 +6572,17 @@ export default function AdminDashboard() {
                   {selectedStudent.student_name?.charAt(0) || "S"}
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700, color: "#fff" }}>
-                    {selectedStudent.student_name || "Student"}
-                  </h3>
-                  <div style={{ fontSize: "0.75rem", color: "#94a3b8", display: "flex", alignItems: "center", gap: "0.45rem", marginTop: "0.15rem" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700, color: "#fff" }}>
+                      {selectedStudent.student_name || "Student"}
+                    </h3>
+                    {selectedStudent.username && (
+                      <span style={{ fontSize: "0.72rem", fontWeight: 700, fontFamily: "monospace", color: "#7dd3fc", background: "rgba(56,189,248,0.14)", border: "1px solid rgba(56,189,248,0.3)", borderRadius: "9999px", padding: "0.12rem 0.55rem" }}>
+                        @{selectedStudent.username}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "#94a3b8", display: "flex", alignItems: "center", gap: "0.45rem", marginTop: "0.15rem", flexWrap: "wrap" }}>
                     <span>Parent: {selectedStudent.parent_name || "—"}</span>
                     <span>•</span>
                     <span style={{ fontFamily: "monospace", color: "#38bdf8" }}>ID: #{selectedStudent.id}</span>
@@ -7456,27 +6660,48 @@ export default function AdminDashboard() {
             {studentModalTab === "overview" && (
             <div style={{ padding: "1.5rem", display: "flex", flexDirection: "column", gap: "1.2rem" }}>
               {/* Status Header */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#f8fafc", padding: "0.75rem 1rem", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem", background: "#f8fafc", padding: "0.75rem 1rem", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
                 <div>
-                  <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 700, textTransform: "uppercase" }}>Matching Status</div>
+                  <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 700, textTransform: "uppercase" }}>Enrollment &amp; Matching Status</div>
                   <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#0f172a", textTransform: "capitalize" }}>
-                    {selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match"}
+                    {selectedStudent.status === "cancelled"
+                      ? "Cancelled"
+                      : !(selectedStudent.is_onboarded || selectedStudent.onboarded_at)
+                      ? "Pending Student & Guardian Onboarding"
+                      : (selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match")}
                   </div>
                 </div>
-                <span
-                  style={{
-                    fontSize: "0.72rem",
-                    fontWeight: 700,
-                    padding: "0.25rem 0.65rem",
-                    borderRadius: "20px",
-                    background: selectedStudent.status === "matched" ? "#d1fae5" : selectedStudent.status === "completed" ? "#e0f2fe" : selectedStudent.status === "cancelled" ? "#fee2e2" : "#fef3c7",
-                    color: selectedStudent.status === "matched" ? "#065f46" : selectedStudent.status === "completed" ? "#0369a1" : selectedStudent.status === "cancelled" ? "#991b1b" : "#b45309",
-                    border: "1px solid rgba(0,0,0,0.06)",
-                    textTransform: "capitalize",
-                  }}
-                >
-                  {selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match"}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                  {selectedStudent.status !== "cancelled" && (
+                    <span
+                      style={{
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
+                        padding: "0.25rem 0.65rem",
+                        borderRadius: "20px",
+                        background: (selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "#d1fae5" : "#eef2ff",
+                        color: (selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "#065f46" : "#4338ca",
+                        border: "1px solid rgba(0,0,0,0.06)",
+                      }}
+                    >
+                      {(selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "✓ Onboarded" : "Onboarding Required"}
+                    </span>
+                  )}
+                  <span
+                    style={{
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      padding: "0.25rem 0.65rem",
+                      borderRadius: "20px",
+                      background: selectedStudent.status === "matched" ? "#d1fae5" : selectedStudent.status === "completed" ? "#e0f2fe" : selectedStudent.status === "cancelled" ? "#fee2e2" : "#fef3c7",
+                      color: selectedStudent.status === "matched" ? "#065f46" : selectedStudent.status === "completed" ? "#0369a1" : selectedStudent.status === "cancelled" ? "#991b1b" : "#b45309",
+                      border: "1px solid rgba(0,0,0,0.06)",
+                      textTransform: "capitalize",
+                    }}
+                  >
+                    {selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match"}
+                  </span>
+                </div>
               </div>
 
               {/* Contact Information */}
@@ -7488,9 +6713,9 @@ export default function AdminDashboard() {
                   <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
                     <Mail size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Parent / Contact Email</div>
-                      <a href={`mailto:${selectedStudent.email}`} style={{ fontSize: "0.82rem", color: "#0f172a", fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>
-                        {selectedStudent.email || "Not specified"}
+                      <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Parent / Guardian Email</div>
+                      <a href={(selectedStudent.guardian_email || selectedStudent.email) ? `mailto:${selectedStudent.guardian_email || selectedStudent.email}` : undefined} style={{ fontSize: "0.82rem", color: "#0f172a", fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>
+                        {selectedStudent.guardian_email || selectedStudent.email || "Not specified"}
                       </a>
                     </div>
                   </div>
@@ -7502,6 +6727,16 @@ export default function AdminDashboard() {
                       <a href={selectedStudent.phone ? `tel:${selectedStudent.phone}` : undefined} style={{ fontSize: "0.82rem", color: "#0f172a", fontWeight: 600, textDecoration: "none" }}>
                         {selectedStudent.phone || "Not specified"}
                       </a>
+                    </div>
+                  </div>
+
+                  <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                    <UserCheck size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Student Username</div>
+                      <div style={{ fontSize: "0.82rem", color: selectedStudent.username ? "#0f172a" : "#94a3b8", fontWeight: 600, fontFamily: selectedStudent.username ? "monospace" : "inherit", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {selectedStudent.username ? `@${selectedStudent.username}` : "Not assigned yet"}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -7551,11 +6786,23 @@ export default function AdminDashboard() {
                 </div>
 
                 {!selectedStudent.assigned_tutors || selectedStudent.assigned_tutors.length === 0 ? (
-                  <div style={{ background: "#fffbeb", border: "1px dashed #fcd34d", borderRadius: "10px", padding: "1rem", textAlign: "center" }}>
-                    <GraduationCap size={24} color="#d97706" style={{ marginBottom: "0.35rem", opacity: 0.6 }} />
-                    <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#b45309" }}>No tutor assigned yet</div>
-                    <div style={{ fontSize: "0.72rem", color: "#92400e", marginTop: "0.2rem" }}>Use the <strong>Assign Tutor(s)</strong> button below to match this student.</div>
-                  </div>
+                  !(selectedStudent.is_onboarded || selectedStudent.onboarded_at) && selectedStudent.status !== "cancelled" ? (
+                    <div style={{ background: "#eef2ff", border: "1.5px dashed #818cf8", borderRadius: "10px", padding: "1.1rem", textAlign: "center" }}>
+                      <ShieldCheck size={24} color="#4f46e5" style={{ marginBottom: "0.35rem" }} />
+                      <div style={{ fontSize: "0.84rem", fontWeight: 800, color: "#312e81" }}>Step 1: Onboard Student &amp; Guardian First</div>
+                      <div style={{ fontSize: "0.75rem", color: "#4338ca", marginTop: "0.25rem", lineHeight: 1.45 }}>
+                        Please click <strong>Onboard Student &amp; Guardian</strong> (or <strong>Cancel Enrollment</strong>) below to activate portal credentials before assigning tutors or setting up timetables.
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ background: "#fffbeb", border: "1px dashed #fcd34d", borderRadius: "10px", padding: "1rem", textAlign: "center" }}>
+                      <GraduationCap size={24} color="#d97706" style={{ marginBottom: "0.35rem", opacity: 0.6 }} />
+                      <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#b45309" }}>No tutor assigned yet</div>
+                      {selectedStudent.status !== "cancelled" && (
+                        <div style={{ fontSize: "0.72rem", color: "#92400e", marginTop: "0.2rem" }}>Use the <strong>Assign Tutor(s)</strong> button below to match this student.</div>
+                      )}
+                    </div>
+                  )
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
                     {selectedStudent.assigned_tutors.map((tutor) => (
@@ -8163,66 +7410,119 @@ export default function AdminDashboard() {
 
             {/* Footer */}
             <div style={{ padding: "1rem 1.5rem", borderTop: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap" }}>
-              <button
-                onClick={() => {
-                  updateStudentStatusApi(selectedStudent.id, "cancelled");
-                  setIsStudentDetailOpen(false);
-                }}
-                style={{ padding: "0.5rem 0.85rem", background: "#fee2e2", color: "#991b1b", border: "1px solid #fca5a5", borderRadius: "8px", fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}
-              >
-                <XCircle size={14} /> Cancel Enrollment
-              </button>
+              {selectedStudent.status !== "cancelled" ? (
+                <button
+                  onClick={() => {
+                    updateStudentStatusApi(selectedStudent.id, "cancelled");
+                    setIsStudentDetailOpen(false);
+                  }}
+                  style={{ padding: "0.5rem 0.85rem", background: "#fee2e2", color: "#991b1b", border: "1px solid #fca5a5", borderRadius: "8px", fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}
+                >
+                  <XCircle size={14} /> Cancel Enrollment
+                </button>
+              ) : (
+                <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#991b1b" }}>
+                  Enrollment Cancelled
+                </span>
+              )}
 
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-                <button
-                  onClick={() => {
-                    setIsStudentDetailOpen(false);
-                    openTimetableModal(selectedStudent);
-                  }}
-                  style={{
-                    padding: "0.5rem 1rem",
-                    background: "linear-gradient(135deg,#0284c7,#0369a1)",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "8px",
-                    fontWeight: 700,
-                    fontSize: "0.8rem",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "0.35rem",
-                    boxShadow: "0 2px 8px rgba(2,132,199,0.3)",
-                  }}
-                >
-                  <Calendar size={14} /> Timetable &amp; Sessions
-                </button>
-                <button
-                  onClick={openMatchModal}
-                  style={{ padding: "0.5rem 1rem", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", border: "none", borderRadius: "8px", fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem", boxShadow: "0 2px 8px rgba(13,148,136,0.3)" }}
-                >
-                  <UserPlus size={14} /> Assign Tutor(s)
-                </button>
-                <button
-                  onClick={() => {
-                    openOnboardGuardianModal(selectedStudent);
-                  }}
-                  style={{
-                    padding: "0.5rem 1rem",
-                    background: "linear-gradient(135deg,#6366f1,#4f46e5)",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: "8px",
-                    fontWeight: 700,
-                    fontSize: "0.8rem",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "0.35rem",
-                    boxShadow: "0 2px 8px rgba(99,102,241,0.3)",
-                  }}
-                >
-                  <ShieldCheck size={14} /> Onboard Guardian
-                </button>
+                {selectedStudent.status !== "cancelled" && (selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? (
+                  <>
+                    <button
+                      onClick={() => {
+                        setIsStudentDetailOpen(false);
+                        openTimetableModal(selectedStudent);
+                      }}
+                      style={{
+                        padding: "0.5rem 1rem",
+                        background: "linear-gradient(135deg,#0284c7,#0369a1)",
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: "8px",
+                        fontWeight: 700,
+                        fontSize: "0.8rem",
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                        boxShadow: "0 2px 8px rgba(2,132,199,0.3)",
+                      }}
+                    >
+                      <Calendar size={14} /> Timetable &amp; Sessions
+                    </button>
+                    <button
+                      onClick={openMatchModal}
+                      style={{ padding: "0.5rem 1rem", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", border: "none", borderRadius: "8px", fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem", boxShadow: "0 2px 8px rgba(13,148,136,0.3)" }}
+                    >
+                      <UserPlus size={14} /> Assign Tutor(s)
+                    </button>
+                    <button
+                      onClick={() => {
+                        openOnboardGuardianModal(selectedStudent);
+                      }}
+                      title="Guardian & student are already onboarded. Click to re-link or re-send portal credentials."
+                      style={{
+                        padding: "0.5rem 0.9rem",
+                        background: "#eef2ff",
+                        color: "#4338ca",
+                        border: "1px solid #c7d2fe",
+                        borderRadius: "8px",
+                        fontWeight: 700,
+                        fontSize: "0.78rem",
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                      }}
+                    >
+                      <CheckCircle2 size={14} /> Onboarded
+                    </button>
+                  </>
+                ) : selectedStudent.status !== "cancelled" ? (
+                  <button
+                    onClick={() => {
+                      openOnboardGuardianModal(selectedStudent);
+                    }}
+                    style={{
+                      padding: "0.55rem 1.15rem",
+                      background: "linear-gradient(135deg,#6366f1,#4f46e5)",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: "8px",
+                      fontWeight: 700,
+                      fontSize: "0.82rem",
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                      boxShadow: "0 2px 10px rgba(99,102,241,0.35)",
+                    }}
+                  >
+                    <ShieldCheck size={15} /> Onboard Student &amp; Guardian
+                  </button>
+                ) : null}
+                {selectedStudent.status !== "cancelled" && (
+                  <button
+                    onClick={() => openLinkParentModal(selectedStudent)}
+                    title="Connect this student to an existing parent account"
+                    style={{
+                      padding: "0.5rem 0.9rem",
+                      background: "#eff6ff",
+                      color: "#1d4ed8",
+                      border: "1px solid #bfdbfe",
+                      borderRadius: "8px",
+                      fontWeight: 700,
+                      fontSize: "0.78rem",
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                    }}
+                  >
+                    <Link2 size={14} /> Link Existing Parent
+                  </button>
+                )}
                 <button
                   onClick={() => setIsStudentDetailOpen(false)}
                   style={{ padding: "0.5rem 1.1rem", background: "#fff", border: "1.5px solid #cbd5e1", borderRadius: "8px", fontWeight: 600, fontSize: "0.8rem", color: "#475569", cursor: "pointer" }}
@@ -10163,1993 +9463,86 @@ export default function AdminDashboard() {
         </div>
       )}
       {/* ── Guardian Onboarding Modal (POST /api/parents/register) ── */}
-      {isOnboardGuardianOpen && onboardGuardianStudent && (
-        <div
-          className="modal-overlay"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15, 23, 42, 0.75)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: "1rem",
-          }}
-          onClick={() => {
-            if (!isOnboardingGuardianLoading) setIsOnboardGuardianOpen(false);
-          }}
-        >
-          <div
-            style={{
-              background: "#ffffff",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "560px",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              boxShadow: "0 25px 60px rgba(0,0,0,0.3)",
-              border: "1px solid #e2e8f0",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div
-              style={{
-                padding: "1.25rem 1.5rem",
-                borderBottom: "1px solid #e2e8f0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                background: "linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)",
-                borderRadius: "16px 16px 0 0",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                <div
-                  style={{
-                    width: "2.2rem",
-                    height: "2.2rem",
-                    borderRadius: "8px",
-                    background: "rgba(99, 102, 241, 0.12)",
-                    color: "#4f46e5",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <ShieldCheck size={20} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: "1.1rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                    Onboard Guardian
-                  </h3>
-                  <p style={{ fontSize: "0.78rem", color: "#64748b", margin: 0 }}>
-                    Student: <strong>{onboardGuardianStudent.student_name || onboardGuardianStudent.student || "Student"}</strong>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsOnboardGuardianOpen(false)}
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: "#94a3b8",
-                  cursor: "pointer",
-                  padding: "0.25rem",
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+      <GuardianOnboardingModal
+        isOpen={isOnboardGuardianOpen}
+        onClose={() => setIsOnboardGuardianOpen(false)}
+        student={onboardGuardianStudent}
+        isSubmitting={isOnboardingGuardianLoading}
+        error={onboardGuardianError}
+        fieldErrors={onboardGuardianFieldErrors}
+        result={onboardGuardianResult}
+        form={guardianForm}
+        setForm={setGuardianForm}
+        copiedKey={guardianCopiedKey}
+        setCopiedKey={setGuardianCopiedKey}
+        onSubmit={handleOnboardGuardianSubmit}
+        onSwitchToLinkExisting={(stu) => openLinkParentModal(stu)}
+      />
 
-            {/* Modal Body */}
-            <div style={{ padding: "1.5rem" }}>
-              {onboardGuardianResult ? (
-                /* Generated Credentials View */
-                <div>
-                  <div
-                    style={{
-                      textAlign: "center",
-                      marginBottom: "1.25rem",
-                      padding: "1rem",
-                      background: "#f0fdf4",
-                      border: "1px solid #bbf7d0",
-                      borderRadius: "10px",
-                    }}
-                  >
-                    <CheckCircle2 size={32} color="#16a34a" style={{ margin: "0 auto 0.4rem" }} />
-                    <h4 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#166534", margin: "0 0 0.2rem" }}>
-                      Guardian Linked Successfully!
-                    </h4>
-                    <p style={{ fontSize: "0.82rem", color: "#15803d", margin: 0 }}>
-                      Temporary login credentials have been generated and optionally emailed.
-                    </p>
-                  </div>
-
-                  {/* Parent Credentials */}
-                  {onboardGuardianResult.parent && (
-                    <div
-                      style={{
-                        background: "#f8fafc",
-                        border: "1.5px solid #cbd5e1",
-                        borderRadius: "10px",
-                        padding: "1rem",
-                        marginBottom: "1rem",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-                        <span style={{ fontSize: "0.8rem", fontWeight: 800, color: "#4f46e5", textTransform: "uppercase" }}>
-                          Parent / Guardian Credentials
-                        </span>
-                        <span style={{ fontSize: "0.72rem", background: "#e0e7ff", color: "#3730a3", padding: "0.15rem 0.45rem", borderRadius: "4px", fontWeight: 700 }}>
-                          Role: Parent
-                        </span>
-                      </div>
-                      <div style={{ fontSize: "0.85rem", color: "#334155", marginBottom: "0.25rem" }}>
-                        <strong>Name:</strong> {onboardGuardianResult.parent.name}
-                      </div>
-                      <div style={{ fontSize: "0.85rem", color: "#334155", marginBottom: "0.5rem" }}>
-                        <strong>Login Email:</strong> <code>{onboardGuardianResult.parent.email}</code>
-                      </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "0.5rem 0.75rem",
-                          background: "#ffffff",
-                          border: "1px solid #e2e8f0",
-                          borderRadius: "6px",
-                        }}
-                      >
-                        <div>
-                          <span style={{ fontSize: "0.72rem", color: "#64748b", display: "block" }}>Temporary Password</span>
-                          <code style={{ fontSize: "0.95rem", fontWeight: 800, color: "#d97706" }}>
-                            {onboardGuardianResult.parent.temporary_password || "••••••••"}
-                          </code>
-                        </div>
-                        {onboardGuardianResult.parent.temporary_password && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(onboardGuardianResult.parent?.temporary_password || "");
-                              setGuardianCopiedKey("parent_pw");
-                              setTimeout(() => setGuardianCopiedKey(null), 2000);
-                            }}
-                            style={{
-                              padding: "0.3rem 0.6rem",
-                              background: guardianCopiedKey === "parent_pw" ? "#dcfce7" : "#f1f5f9",
-                              color: guardianCopiedKey === "parent_pw" ? "#166534" : "#475569",
-                              border: "1px solid #cbd5e1",
-                              borderRadius: "6px",
-                              cursor: "pointer",
-                              fontSize: "0.75rem",
-                              fontWeight: 700,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "0.3rem",
-                            }}
-                          >
-                            {guardianCopiedKey === "parent_pw" ? <Check size={12} /> : <Copy size={12} />}
-                            <span>{guardianCopiedKey === "parent_pw" ? "Copied" : "Copy"}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Ward Credentials */}
-                  {onboardGuardianResult.ward && (
-                    <div
-                      style={{
-                        background: "#f8fafc",
-                        border: "1.5px solid #cbd5e1",
-                        borderRadius: "10px",
-                        padding: "1rem",
-                        marginBottom: "1.25rem",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-                        <span style={{ fontSize: "0.8rem", fontWeight: 800, color: "#0d9488", textTransform: "uppercase" }}>
-                          Student / Ward Credentials
-                        </span>
-                        <span style={{ fontSize: "0.72rem", background: "#ccfbf1", color: "#115e59", padding: "0.15rem 0.45rem", borderRadius: "4px", fontWeight: 700 }}>
-                          Role: Student
-                        </span>
-                      </div>
-                      <div style={{ fontSize: "0.85rem", color: "#334155", marginBottom: "0.25rem" }}>
-                        <strong>Name:</strong> {onboardGuardianResult.ward.name}
-                      </div>
-                      <div style={{ fontSize: "0.85rem", color: "#334155", marginBottom: "0.5rem" }}>
-                        <strong>Username:</strong> <code>{onboardGuardianResult.ward.username}</code>
-                      </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "0.5rem 0.75rem",
-                          background: "#ffffff",
-                          border: "1px solid #e2e8f0",
-                          borderRadius: "6px",
-                        }}
-                      >
-                        <div>
-                          <span style={{ fontSize: "0.72rem", color: "#64748b", display: "block" }}>Temporary Password</span>
-                          <code style={{ fontSize: "0.95rem", fontWeight: 800, color: "#d97706" }}>
-                            {onboardGuardianResult.ward.temporary_password || "••••••••"}
-                          </code>
-                        </div>
-                        {onboardGuardianResult.ward.temporary_password && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(onboardGuardianResult.ward?.temporary_password || "");
-                              setGuardianCopiedKey("ward_pw");
-                              setTimeout(() => setGuardianCopiedKey(null), 2000);
-                            }}
-                            style={{
-                              padding: "0.3rem 0.6rem",
-                              background: guardianCopiedKey === "ward_pw" ? "#dcfce7" : "#f1f5f9",
-                              color: guardianCopiedKey === "ward_pw" ? "#166534" : "#475569",
-                              border: "1px solid #cbd5e1",
-                              borderRadius: "6px",
-                              cursor: "pointer",
-                              fontSize: "0.75rem",
-                              fontWeight: 700,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "0.3rem",
-                            }}
-                          >
-                            {guardianCopiedKey === "ward_pw" ? <Check size={12} /> : <Copy size={12} />}
-                            <span>{guardianCopiedKey === "ward_pw" ? "Copied" : "Copy"}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem" }}>
-                    <button
-                      type="button"
-                      onClick={() => setIsOnboardGuardianOpen(false)}
-                      style={{
-                        padding: "0.6rem 1.25rem",
-                        background: "#0f172a",
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "8px",
-                        fontWeight: 700,
-                        fontSize: "0.85rem",
-                        cursor: "pointer",
-                      }}
-                    >
-                      Done
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                /* Onboarding Form */
-                <form onSubmit={handleOnboardGuardianSubmit}>
-                  <div
-                    style={{
-                      padding: "0.75rem 0.9rem",
-                      background: "#f0fdfa",
-                      borderRadius: "8px",
-                      border: "1px solid #99f6e4",
-                      marginBottom: "1rem",
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: "0.5rem",
-                    }}
-                  >
-                    <Sparkles size={16} color="#0d9488" style={{ flexShrink: 0, marginTop: "2px" }} />
-                    <p style={{ margin: 0, fontSize: "0.8rem", color: "#115e59", lineHeight: 1.45 }}>
-                      <strong>Auto-Generated Credentials:</strong> You do not need to provide passwords. Secure temporary credentials for the parent and ward will be automatically generated and emailed to the guardian upon onboarding.
-                    </p>
-                  </div>
-
-                  {onboardGuardianError && (
-                    <div
-                      style={{
-                        padding: "0.65rem 0.85rem",
-                        background: "#fef2f2",
-                        border: "1px solid #fca5a5",
-                        borderRadius: "8px",
-                        color: "#b91c1c",
-                        fontSize: "0.82rem",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "0.5rem",
-                        marginBottom: "1rem",
-                      }}
-                    >
-                      <AlertCircle size={15} style={{ flexShrink: 0 }} />
-                      <span>{onboardGuardianError}</span>
-                    </div>
-                  )}
-
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem", marginBottom: "0.85rem" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#334155", marginBottom: "0.3rem" }}>
-                        Guardian Full Name *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Sarah Jenkins"
-                        value={guardianForm.guardian_name}
-                        onChange={(e) => setGuardianForm({ ...guardianForm, guardian_name: e.target.value })}
-                        style={{
-                          width: "100%",
-                          padding: "0.55rem 0.75rem",
-                          borderRadius: "6px",
-                          border: onboardGuardianFieldErrors.guardian_name ? "1px solid #ef4444" : "1px solid #cbd5e1",
-                          fontSize: "0.85rem",
-                          outline: "none",
-                        }}
-                      />
-                      {onboardGuardianFieldErrors.guardian_name && (
-                        <p style={{ color: "#ef4444", fontSize: "0.75rem", marginTop: "0.2rem" }}>
-                          {onboardGuardianFieldErrors.guardian_name[0]}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#334155", marginBottom: "0.3rem" }}>
-                        Guardian Email *
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        placeholder="sarah.jenkins@example.com"
-                        value={guardianForm.guardian_email}
-                        onChange={(e) => setGuardianForm({ ...guardianForm, guardian_email: e.target.value })}
-                        style={{
-                          width: "100%",
-                          padding: "0.55rem 0.75rem",
-                          borderRadius: "6px",
-                          border: onboardGuardianFieldErrors.guardian_email ? "1px solid #ef4444" : "1px solid #cbd5e1",
-                          fontSize: "0.85rem",
-                          outline: "none",
-                        }}
-                      />
-                      {onboardGuardianFieldErrors.guardian_email && (
-                        <p style={{ color: "#ef4444", fontSize: "0.75rem", marginTop: "0.2rem" }}>
-                          {onboardGuardianFieldErrors.guardian_email[0]}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem", marginBottom: "0.85rem" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#334155", marginBottom: "0.3rem" }}>
-                        Guardian Phone
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="+44 7911 123456"
-                        value={guardianForm.guardian_phone}
-                        onChange={(e) => setGuardianForm({ ...guardianForm, guardian_phone: e.target.value })}
-                        style={{
-                          width: "100%",
-                          padding: "0.55rem 0.75rem",
-                          borderRadius: "6px",
-                          border: "1px solid #cbd5e1",
-                          fontSize: "0.85rem",
-                          outline: "none",
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#334155", marginBottom: "0.3rem" }}>
-                        Relationship
-                      </label>
-                      <select
-                        value={guardianForm.relationship}
-                        onChange={(e) => setGuardianForm({ ...guardianForm, relationship: e.target.value })}
-                        style={{
-                          width: "100%",
-                          padding: "0.55rem 0.75rem",
-                          borderRadius: "6px",
-                          border: "1px solid #cbd5e1",
-                          fontSize: "0.85rem",
-                          outline: "none",
-                          background: "#fff",
-                        }}
-                      >
-                        <option value="Mother">Mother</option>
-                        <option value="Father">Father</option>
-                        <option value="Legal Guardian">Legal Guardian</option>
-                        <option value="Aunt / Uncle">Aunt / Uncle</option>
-                        <option value="Other">Other</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div style={{ marginBottom: "1rem" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.3rem" }}>
-                      <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#334155", margin: 0 }}>
-                        Ward Username (Student Login Identifier)
-                      </label>
-                      <span style={{ fontSize: "0.72rem", color: "#64748b", background: "#f1f5f9", padding: "0.1rem 0.45rem", borderRadius: "4px", fontWeight: 600 }}>
-                        Auto-generated • Read-only
-                      </span>
-                    </div>
-                    <input
-                      type="text"
-                      readOnly
-                      placeholder="e.g. liam.jenkins"
-                      value={guardianForm.ward_username}
-                      style={{
-                        width: "100%",
-                        padding: "0.55rem 0.75rem",
-                        borderRadius: "6px",
-                        border: "1px solid #e2e8f0",
-                        background: "#f8fafc",
-                        color: "#475569",
-                        fontSize: "0.85rem",
-                        fontWeight: 600,
-                        cursor: "not-allowed",
-                        outline: "none",
-                      }}
-                    />
-                  </div>
-
-                  <div style={{ padding: "0.75rem", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0", marginBottom: "1.25rem" }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.82rem", color: "#334155", cursor: "pointer", marginBottom: "0.4rem" }}>
-                      <input
-                        type="checkbox"
-                        checked={guardianForm.reset_ward_password}
-                        onChange={(e) => setGuardianForm({ ...guardianForm, reset_ward_password: e.target.checked })}
-                      />
-                      <span>Reset student temporary password and require change on next login</span>
-                    </label>
-                    <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.82rem", color: "#334155", cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={guardianForm.send_email}
-                        onChange={(e) => setGuardianForm({ ...guardianForm, send_email: e.target.checked })}
-                      />
-                      <span>Send onboarding notification emails with portal link to guardian</span>
-                    </label>
-                  </div>
-
-                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem" }}>
-                    <button
-                      type="button"
-                      onClick={() => setIsOnboardGuardianOpen(false)}
-                      disabled={isOnboardingGuardianLoading}
-                      style={{
-                        padding: "0.55rem 1rem",
-                        background: "#fff",
-                        border: "1.5px solid #cbd5e1",
-                        borderRadius: "8px",
-                        color: "#475569",
-                        fontWeight: 600,
-                        fontSize: "0.85rem",
-                        cursor: "pointer",
-                      }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isOnboardingGuardianLoading}
-                      style={{
-                        padding: "0.55rem 1.25rem",
-                        background: "linear-gradient(135deg,#6366f1,#4f46e5)",
-                        border: "none",
-                        borderRadius: "8px",
-                        color: "#fff",
-                        fontWeight: 700,
-                        fontSize: "0.85rem",
-                        cursor: isOnboardingGuardianLoading ? "not-allowed" : "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "0.4rem",
-                        boxShadow: "0 2px 8px rgba(99,102,241,0.3)",
-                        opacity: isOnboardingGuardianLoading ? 0.75 : 1,
-                      }}
-                    >
-                      {isOnboardingGuardianLoading ? (
-                        <>
-                          <RefreshCw size={14} className="spin" />
-                          <span>Onboarding...</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck size={15} />
-                          <span>Complete Guardian Onboarding</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-          </div>
-        </div>
+      {/* ── Link Existing Student to Existing Parent Modal (POST /api/admin/students/link-parent) ── */}
+      {isLinkParentOpen && (
+        <LinkParentModal
+          onClose={() => setIsLinkParentOpen(false)}
+          student={linkParentStudent}
+          bookings={bookings}
+          resolveStudentId={resolveStudentId}
+          getBackendApiUrl={getBackendApiUrl}
+          getAuthHeaders={getAuthHeaders}
+          onLinkedSuccess={handleLinkParentSuccess}
+        />
       )}
 
-      {/* ── Admin Chat Contacts Modal (GET /api/admin/chat/contacts) ── */}
-      {showAdminContactsModal && (
-        <div
-          className="modal-overlay"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15, 23, 42, 0.75)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: "1rem",
-          }}
-          onClick={() => setShowAdminContactsModal(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "#fff",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "680px",
-              maxHeight: "85vh",
-              display: "flex",
-              flexDirection: "column",
-              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.25)",
-              overflow: "hidden",
-            }}
-          >
-            {/* Modal Header */}
-            <div
-              style={{
-                padding: "1.25rem 1.5rem",
-                borderBottom: "1px solid #e2e8f0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                background: "#f8fafc",
-              }}
-            >
-              <div>
-                <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                  Platform Chat Contacts
-                </h3>
-                <p style={{ fontSize: "0.75rem", color: "#64748b", margin: "0.2rem 0 0 0" }}>
-                  Browse tutors, parents, and students to view conversations or initiate 1-on-1 direct messaging.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowAdminContactsModal(false)}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: "#94a3b8",
-                  padding: "0.4rem",
-                  borderRadius: "6px",
-                  display: "flex",
-                  alignItems: "center",
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+      {/* ── Admin Chat Contacts & Broadcast Modals ── */}
+      <AdminChatModals
+        showAdminContactsModal={showAdminContactsModal}
+        setShowAdminContactsModal={setShowAdminContactsModal}
+        adminContactsRoleFilter={adminContactsRoleFilter}
+        setAdminContactsRoleFilter={setAdminContactsRoleFilter}
+        adminContactsSearch={adminContactsSearch}
+        setAdminContactsSearch={setAdminContactsSearch}
+        fetchAdminChatContacts={fetchAdminChatContacts}
+        adminContactsLoading={adminContactsLoading}
+        adminContacts={adminContacts}
+        startingChatWithUserId={startingChatWithUserId}
+        startChatWithContact={startChatWithContact}
+        adminContactsTotal={adminContactsTotal}
+        adminContactsPage={adminContactsPage}
+        adminContactsLastPage={adminContactsLastPage}
+        showBroadcastModal={showBroadcastModal}
+        setShowBroadcastModal={setShowBroadcastModal}
+        isSubmittingBroadcast={isSubmittingBroadcast}
+        submitAdminBroadcast={submitAdminBroadcast}
+        broadcastTarget={broadcastTarget}
+        setBroadcastTarget={setBroadcastTarget}
+        broadcastRecipientIds={broadcastRecipientIds}
+        setBroadcastRecipientIds={setBroadcastRecipientIds}
+        broadcastCustomSearch={broadcastCustomSearch}
+        setBroadcastCustomSearch={setBroadcastCustomSearch}
+        broadcastSubject={broadcastSubject}
+        setBroadcastSubject={setBroadcastSubject}
+        broadcastMessage={broadcastMessage}
+        setBroadcastMessage={setBroadcastMessage}
+        broadcastAttachment={broadcastAttachment}
+        setBroadcastAttachment={setBroadcastAttachment}
+      />
 
-            {/* Filter and Search Bar */}
-            <div
-              style={{
-                padding: "1rem 1.5rem",
-                borderBottom: "1px solid #f1f5f9",
-                display: "flex",
-                flexDirection: "column",
-                gap: "0.6rem",
-                background: "#fff",
-              }}
-            >
-              {/* Role filter pills */}
-              <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-                <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#475569", marginRight: "0.2rem" }}>
-                  Role:
-                </span>
-                {[
-                  { id: "all", label: "All Contacts" },
-                  { id: "tutor", label: "Tutors" },
-                  { id: "parent", label: "Parents" },
-                  { id: "student", label: "Students" },
-                ].map((rf) => {
-                  const isActive = adminContactsRoleFilter === rf.id;
-                  return (
-                    <button
-                      key={rf.id}
-                      onClick={() => {
-                        setAdminContactsRoleFilter(rf.id);
-                        fetchAdminChatContacts(1, { role: rf.id });
-                      }}
-                      style={{
-                        padding: "0.25rem 0.65rem",
-                        borderRadius: "15px",
-                        fontSize: "0.72rem",
-                        fontWeight: isActive ? 700 : 500,
-                        cursor: "pointer",
-                        border: isActive ? "1px solid #0d9488" : "1px solid #e2e8f0",
-                        background: isActive ? "#0d9488" : "#f8fafc",
-                        color: isActive ? "#ffffff" : "#475569",
-                      }}
-                    >
-                      {rf.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Search form */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  fetchAdminChatContacts(1);
-                }}
-                style={{ display: "flex", gap: "0.5rem" }}
-              >
-                <div style={{ flex: 1, position: "relative", display: "flex", alignItems: "center" }}>
-                  <Search size={14} color="#94a3b8" style={{ position: "absolute", left: "0.75rem", pointerEvents: "none" }} />
-                  <input
-                    type="text"
-                    placeholder="Search by name or email..."
-                    value={adminContactsSearch}
-                    onChange={(e) => setAdminContactsSearch(e.target.value)}
-                    style={{
-                      width: "100%",
-                      padding: "0.45rem 0.75rem 0.45rem 2.1rem",
-                      borderRadius: "8px",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.78rem",
-                      background: "#fff",
-                      color: "#0f172a",
-                    }}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  style={{
-                    padding: "0.45rem 0.9rem",
-                    borderRadius: "8px",
-                    background: "#0d9488",
-                    color: "#fff",
-                    border: "none",
-                    fontSize: "0.76rem",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Search
-                </button>
-              </form>
-            </div>
-
-            {/* Contacts List */}
-            <div style={{ flex: 1, overflowY: "auto", maxHeight: "420px", padding: "0.5rem 1.5rem" }}>
-              {adminContactsLoading ? (
-                <div style={{ textAlign: "center", padding: "3rem", color: "#94a3b8" }}>
-                  <RefreshCw size={24} className="spin" style={{ margin: "0 auto 0.75rem auto", display: "block" }} />
-                  <p style={{ fontSize: "0.8rem", margin: 0 }}>Loading contacts...</p>
-                </div>
-              ) : adminContacts.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "3rem", color: "#94a3b8" }}>
-                  <Users size={32} style={{ margin: "0 auto 0.75rem auto", display: "block", color: "#cbd5e1" }} />
-                  <p style={{ fontSize: "0.85rem", fontWeight: 600, color: "#64748b", margin: "0 0 0.25rem 0" }}>
-                    No contacts found
-                  </p>
-                  <p style={{ fontSize: "0.75rem", margin: 0 }}>
-                    Try searching with another name or filter by a different role.
-                  </p>
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                  {adminContacts.map((contact) => {
-                    const isStartingThis = startingChatWithUserId === contact.user_id;
-                    const roleColor =
-                      contact.role === "tutor"
-                        ? { bg: "#ccfbf1", text: "#0f766e" }
-                        : contact.role === "parent"
-                        ? { bg: "#f3e8ff", text: "#7e22ce" }
-                        : { bg: "#e0f2fe", text: "#0369a1" };
-
-                    return (
-                      <div
-                        key={contact.user_id}
-                        style={{
-                          padding: "0.75rem 0.9rem",
-                          borderRadius: "10px",
-                          border: "1px solid #e2e8f0",
-                          background: "#fff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "0.75rem",
-                          transition: "box-shadow 0.15s ease",
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                          <div
-                            style={{
-                              width: "38px",
-                              height: "38px",
-                              borderRadius: "50%",
-                              background: roleColor.bg,
-                              color: roleColor.text,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              fontSize: "0.85rem",
-                              fontWeight: 800,
-                              flexShrink: 0,
-                              overflow: "hidden",
-                            }}
-                          >
-                            {(contact.profile_photo_url || contact.photo) ? (
-                              <img
-                                src={(contact.profile_photo_url || contact.photo) as string}
-                                alt={contact.name}
-                                style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                              />
-                            ) : (
-                              contact.name?.charAt(0) || "U"
-                            )}
-                          </div>
-                          <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                              <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a" }}>
-                                {contact.name}
-                              </span>
-                              <span
-                                style={{
-                                  fontSize: "0.62rem",
-                                  fontWeight: 700,
-                                  textTransform: "uppercase",
-                                  padding: "0.08rem 0.4rem",
-                                  borderRadius: "4px",
-                                  background: roleColor.bg,
-                                  color: roleColor.text,
-                                }}
-                              >
-                                {contact.role}
-                              </span>
-                            </div>
-                            <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
-                              {contact.email}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                          {contact.has_existing_conversation ? (
-                            <button
-                              onClick={() => startChatWithContact(contact)}
-                              style={{
-                                padding: "0.38rem 0.75rem",
-                                borderRadius: "6px",
-                                background: "#f0fdfa",
-                                color: "#0d9488",
-                                border: "1px solid #ccfbf1",
-                                fontSize: "0.74rem",
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "0.3rem",
-                              }}
-                            >
-                              <MessageSquare size={13} />
-                              Open Existing Chat
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => startChatWithContact(contact)}
-                              disabled={isStartingThis}
-                              style={{
-                                padding: "0.38rem 0.75rem",
-                                borderRadius: "6px",
-                                background: isStartingThis ? "#94a3b8" : "#0d9488",
-                                color: "#fff",
-                                border: "none",
-                                fontSize: "0.74rem",
-                                fontWeight: 700,
-                                cursor: isStartingThis ? "not-allowed" : "pointer",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "0.3rem",
-                              }}
-                            >
-                              {isStartingThis ? (
-                                <>
-                                  <RefreshCw size={12} className="spin" />
-                                  Starting...
-                                </>
-                              ) : (
-                                <>
-                                  <Send size={12} />
-                                  Start Direct Chat
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Modal Pagination Footer */}
-            {adminContactsLastPage > 1 && (
-              <div
-                style={{
-                  padding: "0.75rem 1.5rem",
-                  borderTop: "1px solid #f1f5f9",
-                  background: "#f8fafc",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <button
-                  disabled={adminContactsPage <= 1 || adminContactsLoading}
-                  onClick={() => fetchAdminChatContacts(adminContactsPage - 1)}
-                  style={{
-                    padding: "0.3rem 0.65rem",
-                    borderRadius: "6px",
-                    border: "1px solid #cbd5e1",
-                    background: "#fff",
-                    fontSize: "0.72rem",
-                    fontWeight: 600,
-                    cursor: adminContactsPage <= 1 ? "not-allowed" : "pointer",
-                  }}
-                >
-                  Prev
-                </button>
-                <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
-                  Page {adminContactsPage} of {adminContactsLastPage} ({adminContactsTotal} contacts)
-                </span>
-                <button
-                  disabled={adminContactsPage >= adminContactsLastPage || adminContactsLoading}
-                  onClick={() => fetchAdminChatContacts(adminContactsPage + 1)}
-                  style={{
-                    padding: "0.3rem 0.65rem",
-                    borderRadius: "6px",
-                    border: "1px solid #cbd5e1",
-                    background: "#fff",
-                    fontSize: "0.72rem",
-                    fontWeight: 600,
-                    cursor: adminContactsPage >= adminContactsLastPage ? "not-allowed" : "pointer",
-                  }}
-                >
-                  Next
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ── Admin Broadcast Modal (POST /api/admin/chat/broadcast) ── */}
-      {showBroadcastModal && (
-        <div
-          className="modal-overlay"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15, 23, 42, 0.75)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: "1rem",
-          }}
-          onClick={() => !isSubmittingBroadcast && setShowBroadcastModal(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "#fff",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "640px",
-              maxHeight: "90vh",
-              display: "flex",
-              flexDirection: "column",
-              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.25)",
-              overflow: "hidden",
-            }}
-          >
-            {/* Header */}
-            <div
-              style={{
-                padding: "1.25rem 1.5rem",
-                borderBottom: "1px solid #e2e8f0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                background: "#f8fafc",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                <div
-                  style={{
-                    width: "36px",
-                    height: "36px",
-                    borderRadius: "50%",
-                    background: "#f0fdfa",
-                    color: "#0d9488",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Radio size={18} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                    Broadcast Announcement
-                  </h3>
-                  <p style={{ fontSize: "0.74rem", color: "#64748b", margin: "0.15rem 0 0 0" }}>
-                    Send an individual 1-on-1 direct message from Admin to a platform group.
-                  </p>
-                </div>
-              </div>
-              <button
-                disabled={isSubmittingBroadcast}
-                onClick={() => setShowBroadcastModal(false)}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: "#94a3b8",
-                  padding: "0.4rem",
-                  borderRadius: "6px",
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Form */}
-            <form onSubmit={submitAdminBroadcast} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto" }}>
-              <div style={{ padding: "1.25rem 1.5rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
-                {/* Target Audience Selector */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.4rem" }}>
-                    Target Audience *
-                  </label>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: "0.5rem" }}>
-                    {[
-                      { id: "all_tutors", label: "All Tutors" },
-                      { id: "all_parents", label: "All Parents" },
-                      { id: "all_students", label: "All Students" },
-                      { id: "all", label: "All Users" },
-                      { id: "custom", label: "Custom Group" },
-                    ].map((tg) => {
-                      const isSelected = broadcastTarget === tg.id;
-                      return (
-                        <button
-                          key={tg.id}
-                          type="button"
-                          onClick={() => setBroadcastTarget(tg.id)}
-                          style={{
-                            padding: "0.55rem 0.5rem",
-                            borderRadius: "8px",
-                            border: isSelected ? "2px solid #0d9488" : "1px solid #e2e8f0",
-                            background: isSelected ? "#f0fdfa" : "#fff",
-                            color: isSelected ? "#0d9488" : "#475569",
-                            fontSize: "0.76rem",
-                            fontWeight: isSelected ? 800 : 500,
-                            cursor: "pointer",
-                            textAlign: "center",
-                          }}
-                        >
-                          {tg.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Custom Selection Area (if target === "custom") */}
-                {broadcastTarget === "custom" && (
-                  <div
-                    style={{
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "10px",
-                      padding: "0.85rem",
-                      background: "#f8fafc",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "0.6rem",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                      <span style={{ fontSize: "0.76rem", fontWeight: 700, color: "#334155" }}>
-                        Selected Recipients: {broadcastRecipientIds.length}
-                      </span>
-                      <div style={{ display: "flex", gap: "0.4rem" }}>
-                        <button
-                          type="button"
-                          onClick={() => setBroadcastRecipientIds(adminContacts.map((c) => c.user_id))}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "#0d9488",
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Select All Visible
-                        </button>
-                        <span style={{ color: "#cbd5e1" }}>|</span>
-                        <button
-                          type="button"
-                          onClick={() => setBroadcastRecipientIds([])}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "#dc2626",
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    </div>
-
-                    <input
-                      type="text"
-                      placeholder="Filter visible contacts..."
-                      value={broadcastCustomSearch}
-                      onChange={(e) => setBroadcastCustomSearch(e.target.value)}
-                      style={{
-                        padding: "0.4rem 0.65rem",
-                        borderRadius: "6px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.75rem",
-                        background: "#fff",
-                      }}
-                    />
-
-                    <div style={{ maxHeight: "160px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "0.3rem" }}>
-                      {adminContacts
-                        .filter((c) =>
-                          broadcastCustomSearch
-                            ? c.name.toLowerCase().includes(broadcastCustomSearch.toLowerCase()) ||
-                              c.email.toLowerCase().includes(broadcastCustomSearch.toLowerCase())
-                            : true
-                        )
-                        .map((contact) => {
-                          const isChecked = broadcastRecipientIds.includes(contact.user_id);
-                          return (
-                            <label
-                              key={contact.user_id}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "0.6rem",
-                                padding: "0.35rem 0.5rem",
-                                borderRadius: "6px",
-                                background: isChecked ? "#f0fdfa" : "#fff",
-                                border: isChecked ? "1px solid #ccfbf1" : "1px solid #f1f5f9",
-                                cursor: "pointer",
-                                fontSize: "0.74rem",
-                              }}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setBroadcastRecipientIds((prev) => [...prev, contact.user_id]);
-                                  } else {
-                                    setBroadcastRecipientIds((prev) => prev.filter((id) => id !== contact.user_id));
-                                  }
-                                }}
-                              />
-                              <span style={{ fontWeight: 600, color: "#1e293b" }}>{contact.name}</span>
-                              <span style={{ color: "#64748b" }}>({contact.role})</span>
-                              <span style={{ color: "#94a3b8", marginLeft: "auto", fontSize: "0.68rem" }}>{contact.email}</span>
-                            </label>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Subject */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.4rem" }}>
-                    Subject (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Schedule Update / Term 2 Notice / Exam Preparation"
-                    value={broadcastSubject}
-                    onChange={(e) => setBroadcastSubject(e.target.value)}
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.8rem",
-                      borderRadius: "8px",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.8rem",
-                      background: "#fff",
-                      color: "#0f172a",
-                    }}
-                  />
-                </div>
-
-                {/* Message */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.4rem" }}>
-                    Broadcast Message *
-                  </label>
-                  <textarea
-                    rows={4}
-                    required
-                    placeholder="Type the message that will be sent to all selected recipients..."
-                    value={broadcastMessage}
-                    onChange={(e) => setBroadcastMessage(e.target.value)}
-                    style={{
-                      width: "100%",
-                      padding: "0.6rem 0.8rem",
-                      borderRadius: "8px",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.8rem",
-                      background: "#fff",
-                      color: "#0f172a",
-                      resize: "vertical",
-                    }}
-                  />
-                </div>
-
-                {/* Attachment */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.4rem" }}>
-                    Attach Worksheet or Announcement File (Optional)
-                  </label>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                    <label
-                      style={{
-                        padding: "0.45rem 0.85rem",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        background: "#f8fafc",
-                        fontSize: "0.76rem",
-                        fontWeight: 600,
-                        color: "#334155",
-                        cursor: "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "0.4rem",
-                      }}
-                    >
-                      <Paperclip size={14} />
-                      Choose File
-                      <input
-                        type="file"
-                        style={{ display: "none" }}
-                        onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            setBroadcastAttachment(e.target.files[0]);
-                          }
-                        }}
-                      />
-                    </label>
-
-                    {broadcastAttachment && (
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.3rem", fontSize: "0.75rem", color: "#0d9488" }}>
-                        <span>{broadcastAttachment.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => setBroadcastAttachment(null)}
-                          style={{ background: "none", border: "none", cursor: "pointer", color: "#94a3b8" }}
-                        >
-                          <X size={13} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Info notice */}
-                <div
-                  style={{
-                    background: "#f0fdfa",
-                    border: "1px solid #ccfbf1",
-                    borderRadius: "8px",
-                    padding: "0.7rem 0.85rem",
-                    fontSize: "0.73rem",
-                    color: "#0f766e",
-                    lineHeight: 1.45,
-                  }}
-                >
-                  Each recipient receives an individual, private 1-on-1 direct message from Admin and an in-app activity notification. Replies remain confidential between Admin and each user.
-                </div>
-              </div>
-
-              {/* Footer */}
-              <div
-                style={{
-                  padding: "1rem 1.5rem",
-                  borderTop: "1px solid #e2e8f0",
-                  background: "#f8fafc",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  gap: "0.6rem",
-                }}
-              >
-                <button
-                  type="button"
-                  disabled={isSubmittingBroadcast}
-                  onClick={() => setShowBroadcastModal(false)}
-                  style={{
-                    padding: "0.55rem 1rem",
-                    borderRadius: "8px",
-                    border: "1px solid #cbd5e1",
-                    background: "#fff",
-                    color: "#475569",
-                    fontSize: "0.78rem",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={isSubmittingBroadcast || !broadcastMessage.trim()}
-                  style={{
-                    padding: "0.55rem 1.25rem",
-                    borderRadius: "8px",
-                    border: "none",
-                    background: isSubmittingBroadcast || !broadcastMessage.trim() ? "#94a3b8" : "#0d9488",
-                    color: "#fff",
-                    fontSize: "0.78rem",
-                    fontWeight: 700,
-                    cursor: isSubmittingBroadcast || !broadcastMessage.trim() ? "not-allowed" : "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "0.4rem",
-                    boxShadow: "0 2px 4px rgba(13,148,136,0.25)",
-                  }}
-                >
-                  {isSubmittingBroadcast ? (
-                    <>
-                      <RefreshCw size={14} className="spin" />
-                      Broadcasting...
-                    </>
-                  ) : (
-                    <>
-                      <Send size={14} />
-                      Send Broadcast
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── Edit Tutor Details Modal (PUT/PATCH /api/admin/tutors/{id}) ── */}
-      {isEditTutorOpen && selectedTutor && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15,23,42,0.6)",
-            backdropFilter: "blur(4px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: "1rem",
-          }}
-          onClick={() => !isUpdatingTutor && setIsEditTutorOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "#fff",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "680px",
-              maxHeight: "92vh",
-              display: "flex",
-              flexDirection: "column",
-              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.25)",
-              overflow: "hidden",
-            }}
-          >
-            {/* Modal Header */}
-            <div
-              style={{
-                padding: "1.25rem 1.5rem",
-                borderBottom: "1px solid #e2e8f0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                background: "#f8fafc",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                <div
-                  style={{
-                    width: "38px",
-                    height: "38px",
-                    borderRadius: "50%",
-                    background: "#f0fdfa",
-                    color: "#0d9488",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Edit3 size={18} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                    Edit Tutor Details
-                  </h3>
-                  <p style={{ fontSize: "0.74rem", color: "#64748b", margin: "0.15rem 0 0 0" }}>
-                    Updating profile, qualifications, and billing rate for {selectedTutor.name} (ID: #{selectedTutor.id})
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={isUpdatingTutor}
-                onClick={() => setIsEditTutorOpen(false)}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: isUpdatingTutor ? "not-allowed" : "pointer",
-                  color: "#94a3b8",
-                  padding: "0.4rem",
-                  borderRadius: "6px",
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Error Message */}
-            {editTutorError && (
-              <div
-                style={{
-                  margin: "1rem 1.5rem 0",
-                  padding: "0.75rem 1rem",
-                  background: "#fef2f2",
-                  border: "1px solid #fecaca",
-                  borderRadius: "8px",
-                  color: "#b91c1c",
-                  fontSize: "0.8rem",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "0.5rem",
-                }}
-              >
-                <AlertCircle size={16} style={{ flexShrink: 0 }} />
-                <span>{editTutorError}</span>
-              </div>
-            )}
-
-            {/* Form */}
-            <form onSubmit={handleUpdateTutor} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto" }}>
-              <div style={{ padding: "1.25rem 1.5rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
-                {/* Row 1: Name & Email */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                      Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={editTutorForm.name}
-                      onChange={(e) => setEditTutorForm({ ...editTutorForm, name: e.target.value })}
-                      placeholder="e.g. Dr. Jane Smith"
-                      style={{
-                        width: "100%",
-                        padding: "0.55rem 0.8rem",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.82rem",
-                        background: "#fff",
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                      Email Address *
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={editTutorForm.email}
-                      onChange={(e) => setEditTutorForm({ ...editTutorForm, email: e.target.value })}
-                      placeholder="e.g. jane.smith@example.com"
-                      style={{
-                        width: "100%",
-                        padding: "0.55rem 0.8rem",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.82rem",
-                        background: "#fff",
-                      }}
-                    />
-                  </div>
-                </div>
-
-                {/* Row 2: Phone & Qualification */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.85rem" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                      Phone Number
-                    </label>
-                    <input
-                      type="tel"
-                      value={editTutorForm.phone}
-                      onChange={(e) => setEditTutorForm({ ...editTutorForm, phone: e.target.value })}
-                      placeholder="e.g. +44 7700 900123"
-                      style={{
-                        width: "100%",
-                        padding: "0.55rem 0.8rem",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.82rem",
-                        background: "#fff",
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                      Highest Qualification
-                    </label>
-                    <input
-                      type="text"
-                      value={editTutorForm.qualification}
-                      onChange={(e) => setEditTutorForm({ ...editTutorForm, qualification: e.target.value })}
-                      placeholder="e.g. PhD in Mathematics (Imperial College)"
-                      style={{
-                        width: "100%",
-                        padding: "0.55rem 0.8rem",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.82rem",
-                        background: "#fff",
-                      }}
-                    />
-                  </div>
-                </div>
-
-                {/* Row 3: Teaching Subjects */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                    Teaching Subjects <span style={{ fontWeight: 400, color: "#64748b" }}>(comma-separated)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={editTutorForm.subjects}
-                    onChange={(e) => setEditTutorForm({ ...editTutorForm, subjects: e.target.value })}
-                    placeholder="e.g. Mathematics, Further Mathematics, Statistics"
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.8rem",
-                      borderRadius: "8px",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.82rem",
-                      background: "#fff",
-                    }}
-                  />
-                </div>
-
-                {/* Row 4: Teaching Levels */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                    Teaching Levels <span style={{ fontWeight: 400, color: "#64748b" }}>(comma-separated)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={editTutorForm.levels}
-                    onChange={(e) => setEditTutorForm({ ...editTutorForm, levels: e.target.value })}
-                    placeholder="e.g. KS3, GCSE, A-Level, IB"
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.8rem",
-                      borderRadius: "8px",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.82rem",
-                      background: "#fff",
-                    }}
-                  />
-                </div>
-
-                {/* Row 5: Experience, Hourly Rate, Status */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.85rem" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                      Experience
-                    </label>
-                    <input
-                      type="text"
-                      value={editTutorForm.years_of_experience}
-                      onChange={(e) => setEditTutorForm({ ...editTutorForm, years_of_experience: e.target.value })}
-                      placeholder="e.g. 5 years"
-                      style={{
-                        width: "100%",
-                        padding: "0.55rem 0.8rem",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.82rem",
-                        background: "#fff",
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                      Hourly Rate (£/hr)
-                    </label>
-                    <div style={{ position: "relative" }}>
-                      <span style={{ position: "absolute", left: "0.65rem", top: "50%", transform: "translateY(-50%)", color: "#64748b", fontWeight: 700, fontSize: "0.82rem" }}>
-                        £
-                      </span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.5"
-                        value={editTutorForm.hourly_rate}
-                        onChange={(e) => setEditTutorForm({ ...editTutorForm, hourly_rate: e.target.value })}
-                        placeholder="e.g. 45"
-                        style={{
-                          width: "100%",
-                          padding: "0.55rem 0.8rem 0.55rem 1.6rem",
-                          borderRadius: "8px",
-                          border: "1px solid #cbd5e1",
-                          fontSize: "0.82rem",
-                          background: "#fff",
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                      Approval Status
-                    </label>
-                    <select
-                      value={editTutorForm.approval_status}
-                      onChange={(e) => setEditTutorForm({ ...editTutorForm, approval_status: e.target.value })}
-                      style={{
-                        width: "100%",
-                        padding: "0.55rem 0.8rem",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.82rem",
-                        background: "#fff",
-                        fontWeight: 600,
-                      }}
-                    >
-                      <option value="approved">Approved</option>
-                      <option value="pending">Pending</option>
-                      <option value="rejected">Rejected</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Row 6: Bio */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                    Biography &amp; Teaching Philosophy
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={editTutorForm.bio}
-                    onChange={(e) => setEditTutorForm({ ...editTutorForm, bio: e.target.value })}
-                    placeholder="Describe background, pedagogical approach, track record..."
-                    style={{
-                      width: "100%",
-                      padding: "0.6rem 0.8rem",
-                      borderRadius: "8px",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.82rem",
-                      background: "#fff",
-                      fontFamily: "inherit",
-                      resize: "vertical",
-                    }}
-                  />
-                </div>
-              </div>
-
-              {/* Modal Footer */}
-              <div
-                style={{
-                  padding: "1rem 1.5rem",
-                  borderTop: "1px solid #e2e8f0",
-                  background: "#f8fafc",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  gap: "0.6rem",
-                }}
-              >
-                <button
-                  type="button"
-                  disabled={isUpdatingTutor}
-                  onClick={() => setIsEditTutorOpen(false)}
-                  style={{
-                    padding: "0.55rem 1rem",
-                    borderRadius: "8px",
-                    border: "1px solid #cbd5e1",
-                    background: "#fff",
-                    color: "#475569",
-                    fontSize: "0.78rem",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUpdatingTutor}
-                  style={{
-                    padding: "0.55rem 1.25rem",
-                    borderRadius: "8px",
-                    border: "none",
-                    background: isUpdatingTutor ? "#94a3b8" : "linear-gradient(135deg,#20b2a4,#0d9488)",
-                    color: "#fff",
-                    fontSize: "0.78rem",
-                    fontWeight: 700,
-                    cursor: isUpdatingTutor ? "not-allowed" : "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "0.4rem",
-                    boxShadow: "0 2px 4px rgba(13,148,136,0.25)",
-                  }}
-                >
-                  {isUpdatingTutor ? (
-                    <>
-                      <RefreshCw size={14} className="spin" />
-                      Saving Changes...
-                    </>
-                  ) : (
-                    <>
-                      <Check size={14} />
-                      Save Tutor Details
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── Public Website Verification Modal (PATCH /api/admin/tutors/{id}/verify-public) ── */}
-      {isVerifyPublicModalOpen && selectedTutor && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15,23,42,0.6)",
-            backdropFilter: "blur(4px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: "1rem",
-          }}
-          onClick={() => !isUpdatingPublic && setIsVerifyPublicModalOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "#fff",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "560px",
-              maxHeight: "92vh",
-              display: "flex",
-              flexDirection: "column",
-              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.25)",
-              overflow: "hidden",
-            }}
-          >
-            {/* Header */}
-            <div
-              style={{
-                padding: "1.25rem 1.5rem",
-                borderBottom: "1px solid #e2e8f0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                background: "#f8fafc",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                <div
-                  style={{
-                    width: "38px",
-                    height: "38px",
-                    borderRadius: "50%",
-                    background: "#eff6ff",
-                    color: "#2563eb",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Globe size={18} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                    Public Website Verification
-                  </h3>
-                  <p style={{ fontSize: "0.74rem", color: "#64748b", margin: "0.15rem 0 0 0" }}>
-                    Configure directory visibility &amp; photo verification for {selectedTutor.name}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={isUpdatingPublic}
-                onClick={() => setIsVerifyPublicModalOpen(false)}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: isUpdatingPublic ? "not-allowed" : "pointer",
-                  color: "#94a3b8",
-                  padding: "0.4rem",
-                  borderRadius: "6px",
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Form */}
-            <form onSubmit={handleVerifyPublic} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto" }}>
-              <div style={{ padding: "1.25rem 1.5rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
-                {/* Tutor Preview Card */}
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.85rem",
-                    padding: "0.85rem 1rem",
-                    borderRadius: "10px",
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                  }}
-                >
-                  <div
-                    style={{
-                      width: "48px",
-                      height: "48px",
-                      borderRadius: "50%",
-                      background: "#e0f2fe",
-                      color: "#0369a1",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontSize: "1.1rem",
-                      fontWeight: 800,
-                      flexShrink: 0,
-                      overflow: "hidden",
-                      border: "2px solid #bae6fd",
-                    }}
-                  >
-                    {(selectedTutor.tutor_profile?.profile_photo_url || selectedTutor.profile_photo_url || selectedTutor.photo) ? (
-                      <img
-                        src={(selectedTutor.tutor_profile?.profile_photo_url || selectedTutor.profile_photo_url || selectedTutor.photo) as string}
-                        alt={selectedTutor.name}
-                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                      />
-                    ) : (
-                      selectedTutor.name?.charAt(0) || "T"
-                    )}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a" }}>
-                      {selectedTutor.name}
-                    </div>
-                    <div style={{ fontSize: "0.74rem", color: "#64748b" }}>
-                      {selectedTutor.tutor_profile?.qualification || (selectedTutor as any).qualification || "Registered Tutor"}
-                    </div>
-                    <div style={{ fontSize: "0.7rem", color: "#94a3b8", marginTop: "0.15rem" }}>
-                      ID: #{selectedTutor.id} • Rate: £{selectedTutor.tutor_profile?.hourly_rate ?? selectedTutor.hourly_rate ?? 40}/hr
-                    </div>
-                  </div>
-                </div>
-
-                {/* Toggles */}
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                  {/* Toggle 1: is_public */}
-                  <label
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: "0.85rem",
-                      padding: "0.85rem 1rem",
-                      borderRadius: "10px",
-                      border: verifyPublicForm.is_public ? "1.5px solid #16a34a" : "1.5px solid #cbd5e1",
-                      background: verifyPublicForm.is_public ? "#f0fdf4" : "#fff",
-                      cursor: "pointer",
-                      transition: "all 0.15s ease",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={verifyPublicForm.is_public}
-                      onChange={(e) => setVerifyPublicForm({ ...verifyPublicForm, is_public: e.target.checked })}
-                      style={{ marginTop: "0.2rem", width: "16px", height: "16px", accentColor: "#16a34a" }}
-                    />
-                    <div style={{ flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                        <span style={{ fontSize: "0.82rem", fontWeight: 700, color: verifyPublicForm.is_public ? "#15803d" : "#1e293b" }}>
-                          Feature on Public Website
-                        </span>
-                        {verifyPublicForm.is_public && (
-                          <span style={{ fontSize: "0.65rem", fontWeight: 700, background: "#dcfce7", color: "#166534", padding: "0.1rem 0.4rem", borderRadius: "4px" }}>
-                            ACTIVE
-                          </span>
-                        )}
-                      </div>
-                      <p style={{ fontSize: "0.72rem", color: "#64748b", margin: "0.2rem 0 0 0", lineHeight: 1.45 }}>
-                        Allows prospective parents and students to discover this tutor in the public search directory.
-                      </p>
-                    </div>
-                  </label>
-
-                  {/* Toggle 2: is_photo_verified */}
-                  <label
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: "0.85rem",
-                      padding: "0.85rem 1rem",
-                      borderRadius: "10px",
-                      border: verifyPublicForm.is_photo_verified ? "1.5px solid #2563eb" : "1.5px solid #cbd5e1",
-                      background: verifyPublicForm.is_photo_verified ? "#eff6ff" : "#fff",
-                      cursor: "pointer",
-                      transition: "all 0.15s ease",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={verifyPublicForm.is_photo_verified}
-                      onChange={(e) => setVerifyPublicForm({ ...verifyPublicForm, is_photo_verified: e.target.checked })}
-                      style={{ marginTop: "0.2rem", width: "16px", height: "16px", accentColor: "#2563eb" }}
-                    />
-                    <div style={{ flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                        <span style={{ fontSize: "0.82rem", fontWeight: 700, color: verifyPublicForm.is_photo_verified ? "#1d4ed8" : "#1e293b" }}>
-                          Verify Profile Photo
-                        </span>
-                        {verifyPublicForm.is_photo_verified && (
-                          <span style={{ fontSize: "0.65rem", fontWeight: 700, background: "#dbeafe", color: "#1e40af", padding: "0.1rem 0.4rem", borderRadius: "4px" }}>
-                            VERIFIED
-                          </span>
-                        )}
-                      </div>
-                      <p style={{ fontSize: "0.72rem", color: "#64748b", margin: "0.2rem 0 0 0", lineHeight: 1.45 }}>
-                        Confirms the uploaded photo is genuine, clear, and meets platform quality standards for public display.
-                      </p>
-                    </div>
-                  </label>
-                </div>
-
-                {/* Public Headline */}
-                <div>
-                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-                    Public Headline (Directory Tagline)
-                  </label>
-                  <input
-                    type="text"
-                    value={verifyPublicForm.public_headline}
-                    onChange={(e) => setVerifyPublicForm({ ...verifyPublicForm, public_headline: e.target.value })}
-                    placeholder="e.g. Imperial College Graduate with 5+ yrs GCSE/A-Level experience"
-                    style={{
-                      width: "100%",
-                      padding: "0.55rem 0.8rem",
-                      borderRadius: "8px",
-                      border: "1px solid #cbd5e1",
-                      fontSize: "0.82rem",
-                      background: "#fff",
-                    }}
-                  />
-                  <p style={{ fontSize: "0.7rem", color: "#94a3b8", margin: "0.25rem 0 0 0" }}>
-                    Displayed directly below the tutor&apos;s name on public search result cards.
-                  </p>
-                </div>
-              </div>
-
-              {/* Footer */}
-              <div
-                style={{
-                  padding: "1rem 1.5rem",
-                  borderTop: "1px solid #e2e8f0",
-                  background: "#f8fafc",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  gap: "0.6rem",
-                }}
-              >
-                <button
-                  type="button"
-                  disabled={isUpdatingPublic}
-                  onClick={() => setIsVerifyPublicModalOpen(false)}
-                  style={{
-                    padding: "0.55rem 1rem",
-                    borderRadius: "8px",
-                    border: "1px solid #cbd5e1",
-                    background: "#fff",
-                    color: "#475569",
-                    fontSize: "0.78rem",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUpdatingPublic}
-                  style={{
-                    padding: "0.55rem 1.25rem",
-                    borderRadius: "8px",
-                    border: "none",
-                    background: isUpdatingPublic ? "#94a3b8" : "linear-gradient(135deg,#2563eb,#1d4ed8)",
-                    color: "#fff",
-                    fontSize: "0.78rem",
-                    fontWeight: 700,
-                    cursor: isUpdatingPublic ? "not-allowed" : "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "0.4rem",
-                    boxShadow: "0 2px 4px rgba(37,99,235,0.25)",
-                  }}
-                >
-                  {isUpdatingPublic ? (
-                    <>
-                      <RefreshCw size={14} className="spin" />
-                      Saving Status...
-                    </>
-                  ) : (
-                    <>
-                      <Check size={14} />
-                      Save Verification Status
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* ── Edit Tutor Details & Public Verification Modals ── */}
+      <EditAndVerifyTutorModals
+        selectedTutor={selectedTutor}
+        isEditTutorOpen={isEditTutorOpen}
+        setIsEditTutorOpen={setIsEditTutorOpen}
+        isUpdatingTutor={isUpdatingTutor}
+        editTutorError={editTutorError}
+        editTutorForm={editTutorForm}
+        setEditTutorForm={setEditTutorForm}
+        handleUpdateTutor={handleUpdateTutor}
+        isVerifyPublicModalOpen={isVerifyPublicModalOpen}
+        setIsVerifyPublicModalOpen={setIsVerifyPublicModalOpen}
+        isUpdatingPublic={isUpdatingPublic}
+        verifyPublicForm={verifyPublicForm}
+        setVerifyPublicForm={setVerifyPublicForm}
+        handleVerifyPublic={handleVerifyPublic}
+      />
     </div>
   );
 }

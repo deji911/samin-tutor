@@ -5,74 +5,168 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  LayoutDashboard,
-  Calendar,
   Users,
   CalendarDays,
   FileText,
-  TrendingUp,
-  Award,
   BookOpen,
   LogOut,
   Video,
   Clock,
-  ExternalLink,
   Star,
   Search,
-  Filter,
   RefreshCw,
   ChevronRight,
-  Menu,
   X,
   Mail,
   Phone,
   CheckCircle2,
   AlertCircle,
-  Sparkles,
-  Check,
   ShieldCheck,
-  UserCheck,
   Lock,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Download,
   MessageSquare,
   Send,
   Paperclip,
-  Smile,
-  Trash2,
-  Edit3,
+  UserPlus,
+  Ban,
 } from "lucide-react";
 import { getBackendApiUrl, clearAuthSession } from "../../utils/auth";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
+import EnrollChildModal, { EnrolledChildResponse } from "@/components/parent/EnrollChildModal";
+
+type ParentStats = {
+  total_children: number;
+  upcoming_lessons_count: number;
+  completed_lessons_count: number;
+  pending_assignments_count: number;
+  total_reports_count: number;
+};
 
 type ChildWard = {
   id: number;
-  name: string;
-  username?: string;
+  student_name: string;
+  username?: string | null;
+  email?: string | null;
+  phone?: string | null;
   level: string;
   subjects: string[];
-  attendanceRate: number;
-  completedLessons: number;
-  upcomingLessons: number;
+  status: string;
+  is_onboarded?: boolean;
+  onboarded_at?: string | null;
+  relationship?: string | null;
+  assigned_tutors_count?: number;
+  completed_lessons_count: number;
+  upcoming_lessons_count: number;
 };
 
 type UpcomingSession = {
   id: number;
+  student_id?: number;
+  student_name?: string;
   subject: string;
   date: string;
   start_time: string;
   end_time: string;
-  tutor_name: string;
-  meeting_link?: string;
   status: string;
+  meeting_link?: string | null;
+  tutor?: {
+    id?: number;
+    name: string;
+  } | null;
+  tutor_name?: string;
+};
+
+type LessonReport = {
+  id: number;
+  lesson_session_id?: number;
+  student_id?: number;
+  tutor_id?: number;
+  student_name?: string;
+  tutor_name?: string;
+  subject: string;
+  date: string;
+  attendance_status?: string | null;
+  topics_covered: string;
+  homework_assigned?: string | null;
+  student_engagement: number;
+  strengths?: string | null;
+  areas_for_improvement?: string | null;
+  notes_for_parents?: string | null;
+  status?: string;
+  tutor?: {
+    id?: number;
+    name: string;
+    email?: string;
+  } | null;
+  session?: {
+    id?: number;
+    date: string;
+    start_time: string;
+    end_time: string;
+    subject: string;
+  } | null;
+};
+
+type AssignmentSubmission = {
+  id: number;
+  assignment_id: number;
+  student_id: number;
+  content?: string | null;
+  file_name?: string | null;
+  file_path?: string | null;
+  submitted_at?: string | null;
 };
 
 type ChildAssignment = {
   id: number;
+  lesson_session_id?: number;
+  tutor_id?: number;
+  student_id?: number;
+  student_name?: string;
   title: string;
-  subject: string;
+  description?: string | null;
+  subject?: string;
   due_date: string;
-  status: "assigned" | "submitted" | "graded" | "late";
-  grade?: string | number;
-  feedback?: string;
+  file_path?: string | null;
+  file_name?: string | null;
+  max_points?: number | null;
+  status: string;
+  grade?: string | number | null;
+  feedback?: string | null;
+  graded_at?: string | null;
+  tutor?: {
+    id?: number;
+    name: string;
+  } | null;
+  submissions?: AssignmentSubmission[];
+};
+
+type AttendanceLog = {
+  id: number;
+  lesson_session_id: number;
+  user_id: number;
+  student_id?: number;
+  student_name?: string;
+  role: string;
+  joined_at?: string | null;
+  left_at?: string | null;
+  duration_minutes?: number | null;
+  verified: boolean;
+  session?: {
+    id: number;
+    date: string;
+    start_time: string;
+    end_time: string;
+    subject: string;
+  } | null;
+  user?: {
+    id: number;
+    name: string;
+    role: string;
+  } | null;
 };
 
 type ChatReaction = {
@@ -131,13 +225,39 @@ type ChatContact = {
   photo?: string | null;
 };
 
+const isChildCancelled = (child?: ChildWard | null) => {
+  const status = (child?.status || "").toLowerCase().trim();
+  return status === "cancelled" || status === "canceled";
+};
+
+const cardStyle: React.CSSProperties = {
+  background: "#ffffff",
+  border: "1px solid #e2e8f0",
+  borderRadius: "10px",
+  boxShadow: "0 1px 2px rgba(15, 23, 42, 0.04)",
+};
+
+const getStatusBadgeStyle = (status: string): React.CSSProperties => {
+  const s = (status || "").toLowerCase().trim();
+  if (s === "cancelled" || s === "canceled") {
+    return { background: "#f1f5f9", color: "#64748b", border: "1px solid #cbd5e1" };
+  }
+  if (s === "matched") {
+    return { background: "#ecfdf5", color: "#047857", border: "1px solid #a7f3d0" };
+  }
+  return { background: "#fffbeb", color: "#b45309", border: "1px solid #fde68a" };
+};
+
 export default function ParentDashboard() {
   const router = useRouter();
 
   const [parentUser, setParentUser] = useState<any | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "sessions" | "homework" | "tutors" | "messages">("overview");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<
+    "overview" | "children" | "reports" | "homework" | "attendance" | "messages"
+  >("overview");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   // Chat / Messaging State (GET /api/parent/chat-contacts & GET /api/chat/conversations)
@@ -160,67 +280,58 @@ export default function ParentDashboard() {
   const [editingMessageId, setEditingMessageId] = useState<number | null>(null);
   const [editingMessageText, setEditingMessageText] = useState("");
   const [isEditingMessage, setIsEditingMessage] = useState(false);
-  const [activeReactionMessageId, setActiveReactionMessageId] = useState<number | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Wards / Children
-  const [children, setChildren] = useState<ChildWard[]>([
-    {
-      id: 1,
-      name: "Liam Jenkins",
-      username: "liam.jenkins",
-      level: "GCSE preparation",
-      subjects: ["Mathematics", "Physics"],
-      attendanceRate: 98,
-      completedLessons: 14,
-      upcomingLessons: 3,
-    },
-  ]);
-  const [selectedChildId, setSelectedChildId] = useState<number>(1);
+  // Parent Dashboard Stats (GET /api/parent/dashboard)
+  const [stats, setStats] = useState<ParentStats>({
+    total_children: 0,
+    upcoming_lessons_count: 0,
+    completed_lessons_count: 0,
+    pending_assignments_count: 0,
+    total_reports_count: 0,
+  });
 
-  // Upcoming sessions
-  const [sessions, setSessions] = useState<UpcomingSession[]>([
-    {
-      id: 101,
-      subject: "Mathematics - Algebra & Functions",
-      date: "Tomorrow",
-      start_time: "17:00",
-      end_time: "18:00",
-      tutor_name: "Dr. Sarah Connor",
-      meeting_link: "https://meet.google.com/abc-defg-hij",
-      status: "scheduled",
-    },
-    {
-      id: 102,
-      subject: "Physics - Forces & Newton's Laws",
-      date: "Friday, Nov 1",
-      start_time: "16:30",
-      end_time: "17:30",
-      tutor_name: "Marcus Vance",
-      meeting_link: "https://meet.google.com/xyz-uvwx-rst",
-      status: "scheduled",
-    },
-  ]);
+  // Wards / Children (merged from GET /api/parent/dashboard & GET /api/parent/children)
+  const [children, setChildren] = useState<ChildWard[]>([]);
+  const [selectedChildId, setSelectedChildId] = useState<number | "all">("all");
 
-  // Homework
-  const [assignments, setAssignments] = useState<ChildAssignment[]>([
-    {
-      id: 201,
-      title: "Algebra Worksheet 3 - Quadratic Equations",
-      subject: "Mathematics",
-      due_date: "2026-11-05 18:00",
-      status: "assigned",
-    },
-    {
-      id: 202,
-      title: "Newton's Third Law Problem Set",
-      subject: "Physics",
-      due_date: "2026-10-30 20:00",
-      status: "graded",
-      grade: "94%",
-      feedback: "Exceptional mastery of action-reaction pairs.",
-    },
-  ]);
+  // Upcoming sessions (GET /api/parent/dashboard)
+  const [sessions, setSessions] = useState<UpcomingSession[]>([]);
+
+  // Recent lesson reports preview (GET /api/parent/dashboard)
+  const [recentReports, setRecentReports] = useState<LessonReport[]>([]);
+
+  // Detailed child reports (GET /api/parent/children/{studentId}/reports)
+  const [detailedReports, setDetailedReports] = useState<LessonReport[]>([]);
+  const [loadingReports, setLoadingReports] = useState(false);
+  const [reportsTotal, setReportsTotal] = useState(0);
+  const [reportsPage, setReportsPage] = useState(1);
+  const [reportsLastPage, setReportsLastPage] = useState(1);
+
+  // Homework / Assignments (GET /api/parent/children/{studentId}/assignments)
+  const [assignments, setAssignments] = useState<ChildAssignment[]>([]);
+  const [loadingAssignments, setLoadingAssignments] = useState(false);
+  const [assignmentStatusFilter, setAssignmentStatusFilter] = useState<
+    "" | "active" | "submitted" | "graded" | "overdue"
+  >("");
+  const [assignmentsTotal, setAssignmentsTotal] = useState(0);
+
+  // Attendance logs (GET /api/parent/children/{studentId}/attendance)
+  const [attendances, setAttendances] = useState<AttendanceLog[]>([]);
+  const [loadingAttendances, setLoadingAttendances] = useState(false);
+  const [attendancesTotal, setAttendancesTotal] = useState(0);
+
+  // Child credentials modal state (PATCH /api/parent/children/{studentId}/credentials)
+  const [credModalChild, setCredModalChild] = useState<ChildWard | null>(null);
+  const [credUsername, setCredUsername] = useState("");
+  const [credPassword, setCredPassword] = useState("");
+  const [credPasswordConfirm, setCredPasswordConfirm] = useState("");
+  const [credError, setCredError] = useState<string | null>(null);
+  const [savingCredentials, setSavingCredentials] = useState(false);
+  const [showCredPassword, setShowCredPassword] = useState(false);
+
+  // Enroll new child modal state (POST /api/parent/children)
+  const [isEnrollChildOpen, setIsEnrollChildOpen] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -235,38 +346,529 @@ export default function ParentDashboard() {
 
       if (userStr) {
         try {
-          const u = JSON.parse(userStr);
-          setParentUser(u);
+          setParentUser(JSON.parse(userStr));
         } catch {}
       }
 
-      // Fetch dynamic parent data if endpoint available
-      fetchParentOverview(token);
+      fetchParentPortalData(token);
+      if (token) {
+        fetchUnreadCount();
+      }
     }
   }, []);
 
-  const fetchParentOverview = async (token: string | null) => {
-    setLoading(true);
+  const fetchParentPortalData = async (token: string | null, isManualRefresh = false) => {
+    if (isManualRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+    setDashboardError(null);
+
     try {
+      if (!token) {
+        setDashboardError("Please sign in to view your guardian portal.");
+        return;
+      }
+
       const baseUrl = getBackendApiUrl();
-      if (token) {
-        const res = await fetch(`${baseUrl}/api/parent/overview`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-          },
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      };
+
+      const [dashboardRes, childrenRes] = await Promise.all([
+        fetch(`${baseUrl}/api/parent/dashboard`, { headers }),
+        fetch(`${baseUrl}/api/parent/children`, { headers }),
+      ]);
+
+      let dashboardData: any = null;
+      let childrenData: any = null;
+
+      if (dashboardRes.ok) {
+        dashboardData = await dashboardRes.json();
+      } else if (dashboardRes.status === 401) {
+        clearAuthSession();
+        router.push("/login");
+        return;
+      }
+
+      if (childrenRes.ok) {
+        childrenData = await childrenRes.json();
+      } else if (childrenRes.status === 401) {
+        clearAuthSession();
+        router.push("/login");
+        return;
+      }
+
+      if (!dashboardRes.ok && !childrenRes.ok) {
+        const errPayload = await dashboardRes.json().catch(() => null);
+        setDashboardError(errPayload?.message || "Unable to load guardian portal data right now.");
+        return;
+      }
+
+      const mergedMap = new Map<number, ChildWard>();
+
+      const dashboardChildren: any[] = Array.isArray(dashboardData?.children)
+        ? dashboardData.children
+        : [];
+      const endpointChildren: any[] = Array.isArray(childrenData?.children)
+        ? childrenData.children
+        : Array.isArray(childrenData?.data)
+        ? childrenData.data
+        : [];
+
+      dashboardChildren.forEach((raw) => {
+        if (!raw || typeof raw.id !== "number") return;
+        const subjects = Array.isArray(raw.subjects) ? raw.subjects.filter(Boolean) : [];
+        mergedMap.set(raw.id, {
+          id: raw.id,
+          student_name: raw.student_name || raw.name || "Student",
+          username: raw.username ?? raw.student_username ?? raw.user?.username ?? null,
+          email: raw.email ?? null,
+          phone: raw.phone ?? null,
+          level: raw.level || "Not specified",
+          subjects,
+          status: raw.status || "pending_match",
+          is_onboarded:
+            typeof raw.is_onboarded === "boolean"
+              ? raw.is_onboarded
+              : raw.onboarded_at
+              ? true
+              : undefined,
+          onboarded_at: raw.onboarded_at ?? null,
+          relationship: raw.relationship ?? null,
+          assigned_tutors_count:
+            typeof raw.assigned_tutors_count === "number" ? raw.assigned_tutors_count : 0,
+          completed_lessons_count:
+            typeof raw.completed_lessons_count === "number" ? raw.completed_lessons_count : 0,
+          upcoming_lessons_count:
+            typeof raw.upcoming_lessons_count === "number" ? raw.upcoming_lessons_count : 0,
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.children?.length) setChildren(data.children);
-          if (data?.upcoming_sessions?.length) setSessions(data.upcoming_sessions);
-          if (data?.assignments?.length) setAssignments(data.assignments);
-        }
+      });
+
+      endpointChildren.forEach((raw) => {
+        if (!raw || typeof raw.id !== "number") return;
+        const existing = mergedMap.get(raw.id);
+        const incomingSubjects: string[] = Array.isArray(raw.subjects)
+          ? raw.subjects.filter(Boolean)
+          : [];
+        const combinedSubjects = existing
+          ? Array.from(new Set([...existing.subjects, ...incomingSubjects]))
+          : incomingSubjects;
+
+        mergedMap.set(raw.id, {
+          id: raw.id,
+          student_name: raw.student_name || raw.name || existing?.student_name || "Student",
+          username:
+            raw.username ?? raw.student_username ?? raw.user?.username ?? existing?.username ?? null,
+          email: raw.email ?? existing?.email ?? null,
+          phone: raw.phone ?? existing?.phone ?? null,
+          level: raw.level || existing?.level || "Not specified",
+          subjects: combinedSubjects,
+          status: raw.status || existing?.status || "pending_match",
+          is_onboarded:
+            typeof raw.is_onboarded === "boolean"
+              ? raw.is_onboarded
+              : raw.onboarded_at
+              ? true
+              : existing?.is_onboarded,
+          onboarded_at: raw.onboarded_at ?? existing?.onboarded_at ?? null,
+          relationship: raw.relationship ?? existing?.relationship ?? null,
+          assigned_tutors_count:
+            typeof raw.assigned_tutors_count === "number"
+              ? raw.assigned_tutors_count
+              : existing?.assigned_tutors_count ?? 0,
+          completed_lessons_count:
+            typeof raw.completed_lessons_count === "number"
+              ? raw.completed_lessons_count
+              : existing?.completed_lessons_count ?? 0,
+          upcoming_lessons_count:
+            typeof raw.upcoming_lessons_count === "number"
+              ? raw.upcoming_lessons_count
+              : existing?.upcoming_lessons_count ?? 0,
+        });
+      });
+
+      const mergedChildren = Array.from(mergedMap.values());
+      setChildren(mergedChildren);
+
+      setSelectedChildId((prev) => {
+        if (prev === "all") return "all";
+        return mergedChildren.some((c) => c.id === prev) ? prev : "all";
+      });
+
+      const rawSessions: any[] = Array.isArray(dashboardData?.upcoming_sessions)
+        ? dashboardData.upcoming_sessions
+        : [];
+      setSessions(rawSessions);
+
+      const rawReports: any[] = Array.isArray(dashboardData?.recent_reports)
+        ? dashboardData.recent_reports
+        : [];
+      setRecentReports(rawReports);
+
+      const apiStats = dashboardData?.stats;
+      setStats({
+        total_children:
+          typeof apiStats?.total_children === "number"
+            ? apiStats.total_children
+            : mergedChildren.length,
+        upcoming_lessons_count:
+          typeof apiStats?.upcoming_lessons_count === "number"
+            ? apiStats.upcoming_lessons_count
+            : rawSessions.length,
+        completed_lessons_count:
+          typeof apiStats?.completed_lessons_count === "number"
+            ? apiStats.completed_lessons_count
+            : mergedChildren.reduce((acc, c) => acc + c.completed_lessons_count, 0),
+        pending_assignments_count:
+          typeof apiStats?.pending_assignments_count === "number"
+            ? apiStats.pending_assignments_count
+            : 0,
+        total_reports_count:
+          typeof apiStats?.total_reports_count === "number"
+            ? apiStats.total_reports_count
+            : rawReports.length,
+      });
+
+      if (isManualRefresh && mergedChildren.length > 0) {
+        const targetId = mergedChildren.some((c) => c.id === selectedChildId)
+          ? selectedChildId
+          : "all";
+        await Promise.all([
+          fetchChildReports(targetId, mergedChildren, 1),
+          fetchChildAssignments(targetId, assignmentStatusFilter, mergedChildren),
+          fetchChildAttendance(targetId, mergedChildren),
+        ]);
       }
     } catch (err) {
-      // Graceful fallback to initial mockup data
+      console.error("fetchParentPortalData error:", err);
+      setDashboardError("Network error while loading guardian portal data.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  /* ── Fetch Tutor Reports per Child (GET /api/parent/children/{studentId}/reports) ── */
+  const fetchChildReports = async (
+    childFilter: number | "all",
+    childList: ChildWard[] = children,
+    page = 1
+  ) => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+    if (!token || childList.length === 0) {
+      setDetailedReports([]);
+      setReportsTotal(0);
+      return;
+    }
+
+    const targetIds = childFilter === "all" ? childList.map((c) => c.id) : [childFilter];
+    setLoadingReports(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+
+      const responses = await Promise.all(
+        targetIds.map(async (cid) => {
+          const query = childFilter === "all" ? `per_page=20` : `per_page=20&page=${page}`;
+          const res = await fetch(`${baseUrl}/api/parent/children/${cid}/reports?${query}`, {
+            headers,
+          });
+          if (!res.ok) return null;
+          return { cid, data: await res.json() };
+        })
+      );
+
+      const combined: LessonReport[] = [];
+      let totalCount = 0;
+      let lastPg = 1;
+
+      responses.forEach((entry) => {
+        if (!entry) return;
+        const { cid, data } = entry;
+        const childName =
+          data?.child?.student_name ||
+          childList.find((c) => c.id === cid)?.student_name ||
+          "Student";
+        const paginator = data?.reports;
+        const list: any[] = Array.isArray(paginator?.data)
+          ? paginator.data
+          : Array.isArray(paginator)
+          ? paginator
+          : [];
+
+        totalCount += typeof paginator?.total === "number" ? paginator.total : list.length;
+
+        if (childFilter !== "all" && typeof paginator?.last_page === "number") {
+          lastPg = paginator.last_page;
+        } else if (
+          childFilter !== "all" &&
+          typeof paginator?.per_page === "number" &&
+          typeof paginator?.total === "number"
+        ) {
+          lastPg = Math.max(1, Math.ceil(paginator.total / paginator.per_page));
+        }
+
+        list.forEach((r) => {
+          combined.push({
+            ...r,
+            student_id: r.student_id || data?.child?.id || cid,
+            student_name: r.student_name || childName,
+            tutor_name: r.tutor?.name || r.tutor_name || "Assigned Tutor",
+          });
+        });
+      });
+
+      combined.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+      setDetailedReports(combined);
+      setReportsTotal(totalCount);
+      setReportsPage(page);
+      setReportsLastPage(lastPg);
+    } catch (err) {
+      console.error("fetchChildReports error:", err);
+    } finally {
+      setLoadingReports(false);
+    }
+  };
+
+  /* ── Fetch Homework Assignments per Child (GET /api/parent/children/{studentId}/assignments) ── */
+  const fetchChildAssignments = async (
+    childFilter: number | "all",
+    status: string = assignmentStatusFilter,
+    childList: ChildWard[] = children
+  ) => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+    if (!token || childList.length === 0) {
+      setAssignments([]);
+      setAssignmentsTotal(0);
+      return;
+    }
+
+    const targetIds = childFilter === "all" ? childList.map((c) => c.id) : [childFilter];
+    setLoadingAssignments(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+      const statusQuery = status ? `?status=${encodeURIComponent(status)}` : "";
+
+      const responses = await Promise.all(
+        targetIds.map(async (cid) => {
+          const res = await fetch(
+            `${baseUrl}/api/parent/children/${cid}/assignments${statusQuery}`,
+            { headers }
+          );
+          if (!res.ok) return null;
+          return { cid, data: await res.json() };
+        })
+      );
+
+      const combined: ChildAssignment[] = [];
+      let totalCount = 0;
+
+      responses.forEach((entry) => {
+        if (!entry) return;
+        const { cid, data } = entry;
+        const childName =
+          data?.child?.student_name ||
+          childList.find((c) => c.id === cid)?.student_name ||
+          "Student";
+        const paginator = data?.assignments;
+        const list: any[] = Array.isArray(paginator?.data)
+          ? paginator.data
+          : Array.isArray(paginator)
+          ? paginator
+          : [];
+
+        totalCount += typeof paginator?.total === "number" ? paginator.total : list.length;
+
+        list.forEach((a) => {
+          combined.push({
+            ...a,
+            student_id: a.student_id || data?.child?.id || cid,
+            student_name: a.student_name || childName,
+          });
+        });
+      });
+
+      combined.sort((a, b) => (b.due_date || "").localeCompare(a.due_date || ""));
+      setAssignments(combined);
+      setAssignmentsTotal(totalCount);
+    } catch (err) {
+      console.error("fetchChildAssignments error:", err);
+    } finally {
+      setLoadingAssignments(false);
+    }
+  };
+
+  /* ── Fetch Attendance Logs per Child (GET /api/parent/children/{studentId}/attendance) ── */
+  const fetchChildAttendance = async (
+    childFilter: number | "all",
+    childList: ChildWard[] = children
+  ) => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+    if (!token || childList.length === 0) {
+      setAttendances([]);
+      setAttendancesTotal(0);
+      return;
+    }
+
+    const targetIds = childFilter === "all" ? childList.map((c) => c.id) : [childFilter];
+    setLoadingAttendances(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+
+      const responses = await Promise.all(
+        targetIds.map(async (cid) => {
+          const res = await fetch(`${baseUrl}/api/parent/children/${cid}/attendance`, { headers });
+          if (!res.ok) return null;
+          return { cid, data: await res.json() };
+        })
+      );
+
+      const combined: AttendanceLog[] = [];
+      let totalCount = 0;
+
+      responses.forEach((entry) => {
+        if (!entry) return;
+        const { cid, data } = entry;
+        const childName =
+          data?.child?.student_name ||
+          childList.find((c) => c.id === cid)?.student_name ||
+          "Student";
+        const paginator = data?.attendances;
+        const list: any[] = Array.isArray(paginator?.data)
+          ? paginator.data
+          : Array.isArray(paginator)
+          ? paginator
+          : [];
+
+        totalCount += typeof paginator?.total === "number" ? paginator.total : list.length;
+
+        list.forEach((att) => {
+          combined.push({
+            ...att,
+            student_id: data?.child?.id || cid,
+            student_name: att.user?.name || childName,
+          });
+        });
+      });
+
+      combined.sort((a, b) => {
+        const dateA = a.session?.date || a.joined_at || "";
+        const dateB = b.session?.date || b.joined_at || "";
+        return dateB.localeCompare(dateA);
+      });
+      setAttendances(combined);
+      setAttendancesTotal(totalCount);
+    } catch (err) {
+      console.error("fetchChildAttendance error:", err);
+    } finally {
+      setLoadingAttendances(false);
+    }
+  };
+
+  /* ── Open & Submit Child Credentials Modal (PATCH /api/parent/children/{studentId}/credentials) ── */
+  const openCredentialsModal = (child: ChildWard) => {
+    if (isChildCancelled(child)) return;
+    setCredModalChild(child);
+    setCredUsername(child.username || "");
+    setCredPassword("");
+    setCredPasswordConfirm("");
+    setCredError(null);
+    setShowCredPassword(false);
+  };
+
+  const handleUpdateChildCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credModalChild) return;
+    setCredError(null);
+
+    if (!credPassword) {
+      setCredError("Please enter a new password for your child.");
+      return;
+    }
+    if (credPassword.length < 6) {
+      setCredError("Password must be at least 6 characters.");
+      return;
+    }
+    if (credPassword !== credPasswordConfirm) {
+      setCredError("Password confirmation does not match.");
+      return;
+    }
+
+    setSavingCredentials(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const res = await fetch(`${baseUrl}/api/parent/children/${credModalChild.id}/credentials`, {
+        method: "PATCH",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          password: credPassword,
+          password_confirmation: credPasswordConfirm,
+        }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const firstFieldErr =
+          data?.errors && typeof data.errors === "object"
+            ? (Object.values(data.errors).flat()[0] as string | undefined)
+            : undefined;
+        setCredError(firstFieldErr || data?.message || "Failed to update child credentials.");
+        return;
+      }
+
+      const updatedUsername = data?.child?.username ?? credModalChild.username ?? null;
+      setChildren((prev) =>
+        prev.map((c) => (c.id === credModalChild.id ? { ...c, username: updatedUsername } : c))
+      );
+      setCredModalChild(null);
+      setCredPassword("");
+      setCredPasswordConfirm("");
+      showToast(data?.message || "Child credentials updated successfully.");
+    } catch (err: any) {
+      setCredError(err?.message || "Network error updating credentials.");
+    } finally {
+      setSavingCredentials(false);
+    }
+  };
+
+  /* ── Handle New Child Enrolled Callback (POST /api/parent/children) ── */
+  const handleChildEnrolled = (
+    enrolledChild: EnrolledChildResponse | null,
+    message: string,
+    chosenRelationship: string
+  ) => {
+    if (enrolledChild?.id) {
+      const mappedChild: ChildWard = {
+        id: enrolledChild.id,
+        student_name: enrolledChild.student_name,
+        username: enrolledChild.username ?? null,
+        email: enrolledChild.email ?? null,
+        phone: enrolledChild.phone ?? null,
+        level: enrolledChild.level || "GCSE preparation",
+        subjects: Array.isArray(enrolledChild.subjects) ? enrolledChild.subjects : [],
+        status: enrolledChild.status || "pending_match",
+        is_onboarded: Boolean(enrolledChild.is_onboarded),
+        onboarded_at: enrolledChild.onboarded_at ?? null,
+        relationship: enrolledChild.relationship ?? chosenRelationship,
+        assigned_tutors_count: 0,
+        completed_lessons_count: 0,
+        upcoming_lessons_count: 0,
+      };
+      setChildren((prev) => [mappedChild, ...prev.filter((c) => c.id !== mappedChild.id)]);
+      setStats((prev) => ({ ...prev, total_children: prev.total_children + 1 }));
+      setSelectedChildId(mappedChild.id);
+      setActiveTab("children");
+    }
+
+    showToast(message);
+    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+    if (token) {
+      fetchParentPortalData(token, true);
     }
   };
 
@@ -343,8 +945,14 @@ export default function ParentDashboard() {
           : [];
         const resolvedList = list.map((c: any) => {
           let photo = c.profile_photo_url || c.photo || c.tutor_profile?.profile_photo_url || null;
-          if (!photo && (String(c.user_id) === "2120" || String(c.id) === "2120" || c.name?.toLowerCase().includes("bamidele"))) {
-            photo = "http://localhost:8000/storage/tutor_profiles/KDncaAnyA9Pp6cnN9a1Mbkl0fBGfRYLitbyz4ZYa.jpg";
+          if (
+            !photo &&
+            (String(c.user_id) === "2120" ||
+              String(c.id) === "2120" ||
+              c.name?.toLowerCase().includes("bamidele"))
+          ) {
+            photo =
+              "http://localhost:8000/storage/tutor_profiles/KDncaAnyA9Pp6cnN9a1Mbkl0fBGfRYLitbyz4ZYa.jpg";
           }
           return { ...c, profile_photo_url: photo };
         });
@@ -377,7 +985,9 @@ export default function ParentDashboard() {
     if (!silent) setLoadingMessages(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages`, {
+        headers: getAuthHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
         const msgs = Array.isArray(data?.messages?.data)
@@ -476,7 +1086,6 @@ export default function ParentDashboard() {
     const recipientId = isRecipientAdmin ? "admin" : contact.user_id;
     if (!recipientId) return;
 
-    // 1. If existing conversation in loaded list
     const existingInList = conversations.find((c) => {
       if (contact.conversation_id && c.id === contact.conversation_id) return true;
       if (isRecipientAdmin) {
@@ -500,7 +1109,13 @@ export default function ParentDashboard() {
         type: isRecipientAdmin ? "parent_admin" : "parent_tutor",
         subject: contact.subject || (isRecipientAdmin ? "Admin Support" : "Direct Message"),
         unread_count: 0,
-        other_participants: [{ id: isRecipientAdmin ? 1 : contact.user_id, name: contact.name, role: isRecipientAdmin ? "admin" : "tutor" }],
+        other_participants: [
+          {
+            id: isRecipientAdmin ? 1 : contact.user_id,
+            name: contact.name,
+            role: isRecipientAdmin ? "admin" : "tutor",
+          },
+        ],
       };
       setActiveConversation(convObj);
       fetchMessages(contact.conversation_id);
@@ -509,7 +1124,6 @@ export default function ParentDashboard() {
       return;
     }
 
-    // 2. Create/retrieve via POST /api/chat/conversations
     setLaunchingChatId(recipientId);
     try {
       const baseUrl = getBackendApiUrl();
@@ -560,26 +1174,32 @@ export default function ParentDashboard() {
         const existingIdx = currentReactions.findIndex(
           (r: any) => (typeof r === "string" ? r === emoji : r.emoji === emoji)
         );
-        let updated: any[];
-        if (existingIdx >= 0) {
-          updated = currentReactions.filter((_, idx) => idx !== existingIdx);
-        } else {
-          updated = [...currentReactions, { emoji, count: 1, users: [{ id: parentUser?.id || 1, name: parentUser?.name || "Parent" }] }];
-        }
+        const updated =
+          existingIdx >= 0
+            ? currentReactions.filter((_, idx) => idx !== existingIdx)
+            : [
+                ...currentReactions,
+                {
+                  emoji,
+                  count: 1,
+                  users: [{ id: parentUser?.id || 1, name: parentUser?.name || "Parent" }],
+                },
+              ];
         return { ...m, reactions: updated };
       })
     );
-    setActiveReactionMessageId(null);
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages/${messageId}/react`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ emoji }),
-      });
+      const res = await fetch(
+        `${baseUrl}/api/chat/conversations/${convId}/messages/${messageId}/react`,
+        {
+          method: "POST",
+          headers: getAuthHeaders(),
+          body: JSON.stringify({ emoji }),
+        }
+      );
       if (!res.ok) {
-        // Rollback on failure by re-syncing from server
         fetchMessages(convId, true);
       }
     } catch {
@@ -596,7 +1216,9 @@ export default function ParentDashboard() {
     const newBody = editingMessageText.trim();
 
     setMessages((prev) =>
-      prev.map((m) => (m.id === msgId ? { ...m, body: newBody, edited_at: new Date().toISOString() } : m))
+      prev.map((m) =>
+        m.id === msgId ? { ...m, body: newBody, edited_at: new Date().toISOString() } : m
+      )
     );
     setEditingMessageId(null);
     setEditingMessageText("");
@@ -611,9 +1233,7 @@ export default function ParentDashboard() {
       });
       if (res.ok) {
         showToast("Message updated.");
-        // Optimistic update already applied — no refetch needed
       } else {
-        // Rollback on error
         fetchMessages(convId, true);
       }
     } catch {
@@ -628,7 +1248,17 @@ export default function ParentDashboard() {
     const convId = activeConversation.id;
 
     setMessages((prev) =>
-      prev.map((m) => (m.id === messageId ? { ...m, is_deleted: true, deleted_at: new Date().toISOString(), body: undefined, attachment_url: undefined } : m))
+      prev.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              is_deleted: true,
+              deleted_at: new Date().toISOString(),
+              body: undefined,
+              attachment_url: undefined,
+            }
+          : m
+      )
     );
 
     try {
@@ -639,9 +1269,7 @@ export default function ParentDashboard() {
       });
       if (res.ok) {
         showToast("Message deleted.");
-        // Optimistic update already applied — no refetch needed
       } else {
-        // Rollback on error
         fetchMessages(convId, true);
       }
     } catch {
@@ -657,24 +1285,130 @@ export default function ParentDashboard() {
     }
   }, [activeTab]);
 
-  const currentChild = children.find((c) => c.id === selectedChildId) || children[0];
+  const childrenIdsKey = children.map((c) => c.id).join(",");
+
+  useEffect(() => {
+    if (!childrenIdsKey) return;
+    fetchChildReports(selectedChildId, children, 1);
+    fetchChildAttendance(selectedChildId, children);
+  }, [selectedChildId, childrenIdsKey]);
+
+  useEffect(() => {
+    if (!childrenIdsKey) return;
+    fetchChildAssignments(selectedChildId, assignmentStatusFilter, children);
+  }, [selectedChildId, assignmentStatusFilter, childrenIdsKey]);
+
+  const currentChild =
+    selectedChildId === "all" ? null : children.find((c) => c.id === selectedChildId) || null;
+  const isCurrentChildCancelled = isChildCancelled(currentChild);
+
+  const filteredSessions =
+    selectedChildId === "all"
+      ? sessions
+      : sessions.filter(
+          (s) =>
+            s.student_id === selectedChildId ||
+            (!s.student_id && currentChild && s.student_name === currentChild.student_name)
+        );
+
+  const filteredRecentReports =
+    selectedChildId === "all"
+      ? recentReports
+      : recentReports.filter(
+          (r) =>
+            r.student_id === selectedChildId ||
+            (!r.student_id && currentChild && r.student_name === currentChild.student_name)
+        );
+
+  const resolvedReports = detailedReports.length > 0 ? detailedReports : filteredRecentReports;
+
+  const formatShortTime = (timeStr?: string) => {
+    if (!timeStr) return "";
+    const parts = timeStr.split(":");
+    return parts.length >= 2 ? `${parts[0]}:${parts[1]}` : timeStr;
+  };
+
+  const formatDisplayDate = (dateStr?: string | null) => {
+    if (!dateStr) return "TBD";
+    const parsed = dateStr.includes("T") ? new Date(dateStr) : new Date(`${dateStr}T00:00:00`);
+    if (isNaN(parsed.getTime())) return dateStr;
+    return parsed.toLocaleDateString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  };
+
+  const formatDateTimeFriendly = (isoStr?: string | null) => {
+    if (!isoStr) return "—";
+    const parsed = new Date(isoStr);
+    if (isNaN(parsed.getTime())) return isoStr;
+    return parsed.toLocaleString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
+  const formatTimeOnly = (isoStr?: string | null) => {
+    if (!isoStr) return "—";
+    const parsed = new Date(isoStr);
+    if (isNaN(parsed.getTime())) return isoStr;
+    return parsed.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
+  const resolveStorageUrl = (filePath?: string | null) => {
+    if (!filePath) return null;
+    if (filePath.startsWith("http://") || filePath.startsWith("https://")) return filePath;
+    const baseUrl = getBackendApiUrl();
+    const cleaned = filePath.replace(/^\/+/, "");
+    return cleaned.startsWith("storage/") ? `${baseUrl}/${cleaned}` : `${baseUrl}/storage/${cleaned}`;
+  };
+
+  const allSubjects = Array.from(new Set(children.flatMap((c) => c.subjects || [])));
+  const displayUpcomingCount = currentChild
+    ? currentChild.upcoming_lessons_count
+    : stats.upcoming_lessons_count;
+  const displayCompletedCount = currentChild
+    ? currentChild.completed_lessons_count
+    : stats.completed_lessons_count;
+  const displayReportsCount = currentChild
+    ? Math.max(reportsTotal, resolvedReports.length)
+    : Math.max(stats.total_reports_count, reportsTotal);
+  const displayAssignedTutorsCount = currentChild
+    ? currentChild.assigned_tutors_count ?? 0
+    : children.reduce((acc, c) => acc + (c.assigned_tutors_count ?? 0), 0);
 
   return (
     <div
       style={{
         minHeight: "100vh",
-        background: "#070f18",
-        color: "#f8fafc",
-        fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+        background: "#f8fafc",
+        color: "#0f172a",
+        fontFamily: "'Plus Jakarta Sans', 'Inter', system-ui, sans-serif",
       }}
     >
-      {/* ── Top Navbar ── */}
+      <style>{`
+        @keyframes spin {
+          to { transform: rotate(360deg); }
+        }
+        .spin {
+          animation: spin 0.9s linear infinite;
+        }
+      `}</style>
+
+      {/* ── Classic Light Top Navbar ── */}
       <nav
         style={{
-          height: "68px",
-          background: "rgba(11, 22, 34, 0.95)",
-          backdropFilter: "blur(12px)",
-          borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+          height: "64px",
+          background: "#ffffff",
+          borderBottom: "1px solid #e2e8f0",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -684,60 +1418,104 @@ export default function ParentDashboard() {
           zIndex: 40,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "1.25rem" }}>
-          <Link
-            href="/"
+        <Link
+          href="/"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "0.6rem",
+            textDecoration: "none",
+            color: "#0f172a",
+          }}
+        >
+          <div
             style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.6rem",
-              textDecoration: "none",
-              color: "#fff",
+              width: "2.15rem",
+              height: "2.15rem",
+              borderRadius: "50%",
+              overflow: "hidden",
+              border: "2px solid #0d9488",
             }}
           >
-            <div
-              style={{
-                width: "2.3rem",
-                height: "2.3rem",
-                borderRadius: "50%",
-                overflow: "hidden",
-                border: "2px solid #20b2a4",
-              }}
-            >
-              <Image
-                src="/images/samin_logo.jpeg"
-                alt="Samin Tutors"
-                width={36}
-                height={36}
-                style={{ width: "100%", height: "100%", objectFit: "cover" }}
-              />
-            </div>
-            <span style={{ fontSize: "1.2rem", fontWeight: 800 }}>
-              <span style={{ color: "#20b2a4" }}>Samin</span> Guardian Portal
-            </span>
-          </Link>
-        </div>
+            <Image
+              src="/images/samin_logo.jpeg"
+              alt="Samin Tutors"
+              width={34}
+              height={34}
+              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+            />
+          </div>
+          <span style={{ fontSize: "1.08rem", fontWeight: 800, letterSpacing: "-0.01em" }}>
+            <span style={{ color: "#0d9488" }}>Samin</span> Guardian Portal
+          </span>
+        </Link>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
+          <button
+            type="button"
+            onClick={() => {
+              const token =
+                typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+              fetchParentPortalData(token, true);
+              if (token) fetchUnreadCount();
+            }}
+            disabled={refreshing || loading}
+            title="Refresh portal data"
+            style={{
+              background: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              color: "#334155",
+              borderRadius: "8px",
+              padding: "0.4rem 0.72rem",
+              cursor: refreshing || loading ? "not-allowed" : "pointer",
+              fontSize: "0.78rem",
+              fontWeight: 600,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.35rem",
+            }}
+          >
+            <RefreshCw size={13} className={refreshing ? "spin" : ""} />
+            <span>{refreshing ? "Syncing..." : "Refresh"}</span>
+          </button>
+
           <NotificationEnvelope
+            theme="light"
             onActionClick={(actionUrl, notification) => {
               const urlLower = (actionUrl || "").toLowerCase();
               const typeLower = (notification?.type || "").toLowerCase();
-              const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+              const token =
+                typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
 
-              if (urlLower.includes("homework") || urlLower.includes("assignment") || typeLower.includes("assignment")) {
+              if (
+                urlLower.includes("homework") ||
+                urlLower.includes("assignment") ||
+                typeLower.includes("assignment")
+              ) {
                 setActiveTab("homework");
-              } else if (urlLower.includes("chat") || urlLower.includes("message") || typeLower.includes("message")) {
+              } else if (
+                urlLower.includes("chat") ||
+                urlLower.includes("message") ||
+                typeLower.includes("message")
+              ) {
                 setActiveTab("messages");
                 fetchConversations();
-              } else if (urlLower.includes("session") || typeLower.includes("session")) {
-                setActiveTab("sessions");
-              } else if (urlLower.includes("tutor") || typeLower.includes("tutor")) {
-                setActiveTab("tutors");
+              } else if (urlLower.includes("attendance") || typeLower.includes("attendance")) {
+                setActiveTab("attendance");
+              } else if (urlLower.includes("report") || typeLower.includes("report")) {
+                setActiveTab("reports");
+              } else if (
+                urlLower.includes("child") ||
+                urlLower.includes("student") ||
+                urlLower.includes("tutor") ||
+                typeLower.includes("tutor") ||
+                typeLower.includes("student")
+              ) {
+                setActiveTab("children");
               } else {
                 setActiveTab("overview");
               }
-              fetchParentOverview(token);
+              fetchParentPortalData(token, true);
             }}
           />
 
@@ -745,17 +1523,19 @@ export default function ParentDashboard() {
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "0.5rem",
-              padding: "0.4rem 0.8rem",
-              background: "rgba(255, 255, 255, 0.05)",
+              gap: "0.45rem",
+              padding: "0.35rem 0.75rem",
+              background: "#f8fafc",
               borderRadius: "8px",
-              border: "1px solid rgba(255, 255, 255, 0.1)",
+              border: "1px solid #e2e8f0",
             }}
           >
-            <ShieldCheck size={16} color="#20b2a4" />
-            <div style={{ fontSize: "0.82rem", lineHeight: 1.2 }}>
-              <div style={{ fontWeight: 700, color: "#fff" }}>{parentUser?.name || "Guardian"}</div>
-              <div style={{ fontSize: "0.72rem", color: "#20b2a4", textTransform: "capitalize" }}>Parent / Guardian</div>
+            <ShieldCheck size={15} color="#0d9488" />
+            <div style={{ fontSize: "0.78rem", lineHeight: 1.2 }}>
+              <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                {parentUser?.name || "Guardian"}
+              </div>
+              <div style={{ fontSize: "0.68rem", color: "#64748b" }}>Parent / Guardian</div>
             </div>
           </div>
 
@@ -764,13 +1544,13 @@ export default function ParentDashboard() {
             onClick={handleLogout}
             disabled={isLoggingOut}
             style={{
-              background: "rgba(239, 68, 68, 0.12)",
-              border: "1px solid rgba(239, 68, 68, 0.3)",
-              color: "#fca5a5",
+              background: "#fef2f2",
+              border: "1px solid #fecaca",
+              color: "#dc2626",
               borderRadius: "8px",
-              padding: "0.45rem 0.85rem",
+              padding: "0.4rem 0.78rem",
               cursor: isLoggingOut ? "not-allowed" : "pointer",
-              fontSize: "0.82rem",
+              fontSize: "0.78rem",
               fontWeight: 600,
               display: "flex",
               alignItems: "center",
@@ -778,284 +1558,2067 @@ export default function ParentDashboard() {
               opacity: isLoggingOut ? 0.7 : 1,
             }}
           >
-            {isLoggingOut ? (
-              <>
-                <span
-                  style={{
-                    width: "13px",
-                    height: "13px",
-                    border: "2px solid rgba(252,165,165,0.35)",
-                    borderTopColor: "#fca5a5",
-                    borderRadius: "50%",
-                    display: "inline-block",
-                    animation: "spin 0.8s linear infinite",
-                  }}
-                />
-                <span>Signing out…</span>
-              </>
-            ) : (
-              <>
-                <LogOut size={14} />
-                <span>Sign Out</span>
-              </>
-            )}
+            <LogOut size={13} />
+            <span>{isLoggingOut ? "Signing out…" : "Sign Out"}</span>
           </button>
         </div>
       </nav>
 
-      {/* ── Main Dashboard Body ── */}
-      <div style={{ maxWidth: "1280px", margin: "0 auto", padding: "2rem 1.5rem" }}>
-        {/* Child Selector & Welcome Banner */}
+      {/* ── Main Content Container ── */}
+      <div style={{ maxWidth: "1200px", margin: "0 auto", padding: "1.75rem 1.25rem 3rem" }}>
+        {dashboardError && (
+          <div
+            style={{
+              background: "#fef2f2",
+              border: "1px solid #fecaca",
+              borderRadius: "10px",
+              padding: "0.85rem 1.1rem",
+              marginBottom: "1.25rem",
+              color: "#b91c1c",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "1rem",
+              fontSize: "0.84rem",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <AlertCircle size={16} />
+              <span>{dashboardError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const token =
+                  typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+                fetchParentPortalData(token, true);
+              }}
+              style={{
+                background: "#dc2626",
+                border: "none",
+                color: "#fff",
+                borderRadius: "6px",
+                padding: "0.3rem 0.7rem",
+                fontSize: "0.76rem",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* ── Classic Header Bar with Simple Student Dropdown ── */}
         <div
           style={{
-            background: "linear-gradient(135deg, rgba(32, 178, 164, 0.15) 0%, rgba(15, 23, 42, 0.8) 100%)",
-            border: "1px solid rgba(32, 178, 164, 0.25)",
-            borderRadius: "16px",
-            padding: "1.75rem",
-            marginBottom: "2rem",
+            ...cardStyle,
+            borderLeft: isCurrentChildCancelled ? "4px solid #94a3b8" : "4px solid #0d9488",
+            padding: "1.25rem 1.5rem",
+            marginBottom: "1.25rem",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
             flexWrap: "wrap",
-            gap: "1.25rem",
+            gap: "1rem",
           }}
         >
           <div>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", color: "#20b2a4", fontSize: "0.82rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "0.3rem" }}>
-              <UserCheck size={14} />
-              <span>Ward Overview</span>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.45rem",
+                flexWrap: "wrap",
+                marginBottom: "0.3rem",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                  color: "#0d9488",
+                }}
+              >
+                {currentChild ? "Student Profile" : "Academic Overview"}
+              </span>
+
+              {currentChild?.relationship && (
+                <span
+                  style={{
+                    background: "#f0fdfa",
+                    color: "#0f766e",
+                    border: "1px solid #99f6e4",
+                    padding: "0.1rem 0.5rem",
+                    borderRadius: "999px",
+                    fontSize: "0.68rem",
+                    fontWeight: 700,
+                    textTransform: "capitalize",
+                  }}
+                >
+                  {currentChild.relationship}
+                </span>
+              )}
+
+              {currentChild?.status && (
+                <span
+                  style={{
+                    ...getStatusBadgeStyle(currentChild.status),
+                    padding: "0.1rem 0.5rem",
+                    borderRadius: "999px",
+                    fontSize: "0.68rem",
+                    fontWeight: 700,
+                    textTransform: "capitalize",
+                  }}
+                >
+                  {currentChild.status.replace(/_/g, " ")}
+                </span>
+              )}
+
+              {currentChild?.username && (
+                <span
+                  style={{
+                    background: "#f1f5f9",
+                    color: "#334155",
+                    border: "1px solid #e2e8f0",
+                    padding: "0.1rem 0.5rem",
+                    borderRadius: "999px",
+                    fontSize: "0.68rem",
+                    fontWeight: 600,
+                    fontFamily: "monospace",
+                  }}
+                >
+                  @{currentChild.username}
+                </span>
+              )}
             </div>
-            <h1 style={{ fontSize: "1.6rem", fontWeight: 800, color: "#fff", margin: 0 }}>
-              Monitoring: <span style={{ color: "#20b2a4" }}>{currentChild?.name}</span>
-            </h1>
-            <p style={{ color: "#94a3b8", fontSize: "0.88rem", marginTop: "0.3rem", marginBottom: 0 }}>
-              Curriculum: <strong>{currentChild?.level}</strong> &bull; Subjects: {currentChild?.subjects.join(", ")}
-            </p>
+
+            {loading ? (
+              <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                Loading student records…
+              </h1>
+            ) : children.length === 0 ? (
+              <>
+                <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Welcome, {parentUser?.name || "Guardian"}
+                </h1>
+                <p style={{ color: "#64748b", fontSize: "0.85rem", margin: "0.25rem 0 0" }}>
+                  No linked students found yet. Enroll a child or contact Admin Support to link an existing student.
+                </p>
+              </>
+            ) : currentChild ? (
+              <>
+                <h1
+                  style={{
+                    fontSize: "1.4rem",
+                    fontWeight: 800,
+                    color: isCurrentChildCancelled ? "#64748b" : "#0f172a",
+                    margin: 0,
+                  }}
+                >
+                  {currentChild.student_name}
+                </h1>
+                <p style={{ color: "#64748b", fontSize: "0.84rem", margin: "0.25rem 0 0" }}>
+                  Curriculum: <strong style={{ color: "#334155" }}>{currentChild.level}</strong>{" "}
+                  &bull; Subjects:{" "}
+                  {currentChild.subjects.length > 0 ? currentChild.subjects.join(", ") : "None assigned"}{" "}
+                  &bull; Assigned Tutors:{" "}
+                  <strong style={{ color: "#334155" }}>{currentChild.assigned_tutors_count ?? 0}</strong>
+                </p>
+              </>
+            ) : (
+              <>
+                <h1 style={{ fontSize: "1.4rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  All Linked Students ({children.length})
+                </h1>
+                <p style={{ color: "#64748b", fontSize: "0.84rem", margin: "0.25rem 0 0" }}>
+                  Subjects: {allSubjects.length > 0 ? allSubjects.join(", ") : "None assigned yet"} &bull;{" "}
+                  Assigned Tutors: <strong style={{ color: "#334155" }}>{displayAssignedTutorsCount}</strong>
+                </p>
+              </>
+            )}
           </div>
 
-          {/* Child Switcher Pills if multiple */}
-          {children.length > 1 && (
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-              {children.map((child) => (
-                <button
-                  key={child.id}
-                  type="button"
-                  onClick={() => setSelectedChildId(child.id)}
+          {/* Simple Student Dropdown + Enroll Button */}
+          <div style={{ display: "flex", alignItems: "flex-end", flexWrap: "wrap", gap: "0.65rem" }}>
+            {children.length > 0 && (
+              <div style={{ minWidth: "220px" }}>
+                <label
+                  htmlFor="guardian-student-select"
                   style={{
-                    padding: "0.5rem 0.9rem",
-                    borderRadius: "8px",
-                    border: selectedChildId === child.id ? "1px solid #20b2a4" : "1px solid rgba(255, 255, 255, 0.12)",
-                    background: selectedChildId === child.id ? "#20b2a4" : "rgba(255, 255, 255, 0.05)",
-                    color: selectedChildId === child.id ? "#070f18" : "#fff",
+                    display: "block",
+                    fontSize: "0.7rem",
                     fontWeight: 700,
-                    fontSize: "0.82rem",
+                    color: "#64748b",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.04em",
+                    marginBottom: "0.25rem",
+                  }}
+                >
+                  Select Student
+                </label>
+                <select
+                  id="guardian-student-select"
+                  value={selectedChildId}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedChildId(val === "all" ? "all" : Number(val));
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "0.48rem 0.75rem",
+                    borderRadius: "8px",
+                    border: "1px solid #cbd5e1",
+                    background: "#ffffff",
+                    color: "#0f172a",
+                    fontSize: "0.84rem",
+                    fontWeight: 600,
+                    outline: "none",
                     cursor: "pointer",
                   }}
                 >
-                  {child.name}
+                  <option value="all">All Students ({children.length})</option>
+                  {children.map((child) => (
+                    <option key={child.id} value={child.id}>
+                      {child.student_name}
+                      {child.relationship ? ` (${child.relationship})` : ""}
+                      {isChildCancelled(child) ? " — Cancelled" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsEnrollChildOpen(true)}
+              style={{
+                padding: "0.52rem 0.95rem",
+                borderRadius: "8px",
+                border: "none",
+                background: "#0d9488",
+                color: "#ffffff",
+                fontWeight: 700,
+                fontSize: "0.82rem",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.35rem",
+                height: "37px",
+              }}
+            >
+              <UserPlus size={14} />
+              <span>Enroll Student</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Cancelled Notice Banner when a Cancelled Student is Chosen */}
+        {isCurrentChildCancelled && currentChild && (
+          <div
+            style={{
+              background: "#f1f5f9",
+              border: "1px solid #cbd5e1",
+              borderRadius: "10px",
+              padding: "0.8rem 1.1rem",
+              marginBottom: "1.25rem",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "0.75rem",
+              color: "#475569",
+              fontSize: "0.83rem",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <Ban size={16} color="#64748b" />
+              <span>
+                <strong>{currentChild.student_name}&apos;s</strong> enrollment status is{" "}
+                <strong>Cancelled</strong>. Actions and interactive details for this student are disabled.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedChildId("all")}
+              style={{
+                background: "#ffffff",
+                border: "1px solid #cbd5e1",
+                color: "#334155",
+                borderRadius: "6px",
+                padding: "0.32rem 0.7rem",
+                fontSize: "0.76rem",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Show All Students
+            </button>
+          </div>
+        )}
+
+        {/* ── Key Metrics Strip ── */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
+            gap: "0.9rem",
+            marginBottom: "1.4rem",
+            opacity: isCurrentChildCancelled ? 0.58 : 1,
+          }}
+        >
+          <div style={{ ...cardStyle, padding: "0.95rem 1.1rem" }}>
+            <div style={{ color: "#64748b", fontSize: "0.76rem", fontWeight: 600 }}>Linked Students</div>
+            <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#0d9488", marginTop: "0.2rem" }}>
+              {stats.total_children}
+            </div>
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.15rem" }}>
+              {displayAssignedTutorsCount} assigned tutor{displayAssignedTutorsCount === 1 ? "" : "s"}
+            </div>
+          </div>
+
+          <div style={{ ...cardStyle, padding: "0.95rem 1.1rem" }}>
+            <div style={{ color: "#64748b", fontSize: "0.76rem", fontWeight: 600 }}>Upcoming Lessons</div>
+            <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#d97706", marginTop: "0.2rem" }}>
+              {displayUpcomingCount}
+            </div>
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.15rem" }}>
+              Next: {filteredSessions[0]?.date ? formatDisplayDate(filteredSessions[0].date) : "None scheduled"}
+            </div>
+          </div>
+
+          <div style={{ ...cardStyle, padding: "0.95rem 1.1rem" }}>
+            <div style={{ color: "#64748b", fontSize: "0.76rem", fontWeight: 600 }}>Completed Lessons</div>
+            <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#059669", marginTop: "0.2rem" }}>
+              {displayCompletedCount}
+            </div>
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.15rem" }}>
+              1-on-1 sessions completed
+            </div>
+          </div>
+
+          <div style={{ ...cardStyle, padding: "0.95rem 1.1rem" }}>
+            <div style={{ color: "#64748b", fontSize: "0.76rem", fontWeight: 600 }}>Lesson Reports</div>
+            <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#7c3aed", marginTop: "0.2rem" }}>
+              {displayReportsCount}
+            </div>
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.15rem" }}>
+              Tutor progress feedback
+            </div>
+          </div>
+
+          <div style={{ ...cardStyle, padding: "0.95rem 1.1rem" }}>
+            <div style={{ color: "#64748b", fontSize: "0.76rem", fontWeight: 600 }}>Pending Homework</div>
+            <div style={{ fontSize: "1.55rem", fontWeight: 800, color: "#0284c7", marginTop: "0.2rem" }}>
+              {stats.pending_assignments_count}
+            </div>
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.15rem" }}>
+              Awaiting completion
+            </div>
+          </div>
+        </div>
+
+        {/* ── Compact Underline Navigation Tabs ── */}
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "0.25rem",
+            borderBottom: "1px solid #e2e8f0",
+            marginBottom: "1.4rem",
+          }}
+        >
+          {(
+            [
+              {
+                key: "overview",
+                label: "Upcoming Lessons",
+                icon: CalendarDays,
+                badge: filteredSessions.length,
+              },
+              {
+                key: "children",
+                label: "Students",
+                icon: Users,
+                badge: children.length,
+              },
+              {
+                key: "reports",
+                label: "Reports",
+                icon: FileText,
+                badge: reportsTotal || resolvedReports.length,
+              },
+              {
+                key: "homework",
+                label: "Homework",
+                icon: BookOpen,
+                badge: assignmentsTotal || assignments.length,
+              },
+              {
+                key: "attendance",
+                label: "Attendance",
+                icon: Clock,
+                badge: attendancesTotal || attendances.length,
+              },
+              {
+                key: "messages",
+                label: "Messages",
+                icon: MessageSquare,
+                badge: chatUnreadCount > 0 ? chatUnreadCount : null,
+                isUnreadBadge: true,
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                style={{
+                  padding: "0.55rem 0.85rem",
+                  background: "transparent",
+                  color: isActive ? "#0d9488" : "#64748b",
+                  border: "none",
+                  borderBottom: isActive ? "2px solid #0d9488" : "2px solid transparent",
+                  fontWeight: isActive ? 700 : 600,
+                  fontSize: "0.82rem",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  marginBottom: "-1px",
+                  transition: "color 0.15s ease",
+                }}
+              >
+                <Icon size={15} />
+                <span>{tab.label}</span>
+                {tab.badge !== null && tab.badge !== undefined && (
+                  <span
+                    style={
+                      "isUnreadBadge" in tab && tab.isUnreadBadge
+                        ? {
+                            background: "#ef4444",
+                            color: "#fff",
+                            fontSize: "0.65rem",
+                            padding: "0.08rem 0.42rem",
+                            borderRadius: "999px",
+                            fontWeight: 800,
+                          }
+                        : {
+                            background: isActive ? "#ccfbf1" : "#f1f5f9",
+                            color: isActive ? "#0f766e" : "#475569",
+                            fontSize: "0.68rem",
+                            padding: "0.08rem 0.42rem",
+                            borderRadius: "999px",
+                            fontWeight: 700,
+                          }
+                    }
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ── Tab Content Area (Disabled when the selected individual student is cancelled, except on the Students list or Messages) ── */}
+        <div
+          aria-disabled={
+            isCurrentChildCancelled && activeTab !== "children" && activeTab !== "messages"
+          }
+          style={
+            isCurrentChildCancelled && activeTab !== "children" && activeTab !== "messages"
+              ? {
+                  opacity: 0.52,
+                  pointerEvents: "none",
+                  filter: "grayscale(0.4)",
+                  userSelect: "none",
+                }
+              : undefined
+          }
+        >
+          {/* ── 1. Upcoming Lessons Tab ── */}
+          {activeTab === "overview" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "1.75rem" }}>
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: "0.85rem",
+                    flexWrap: "wrap",
+                    gap: "0.75rem",
+                  }}
+                >
+                  <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Upcoming Scheduled Lessons
+                  </h2>
+                  {currentChild && (
+                    <span style={{ fontSize: "0.78rem", color: "#0d9488", fontWeight: 600 }}>
+                      Showing sessions for {currentChild.student_name}
+                    </span>
+                  )}
+                </div>
+
+                {loading && filteredSessions.length === 0 ? (
+                  <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                    <RefreshCw
+                      size={20}
+                      className="spin"
+                      style={{ margin: "0 auto 0.5rem", display: "block", color: "#0d9488" }}
+                    />
+                    Loading upcoming lessons…
+                  </div>
+                ) : filteredSessions.length === 0 ? (
+                  <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                    <CalendarDays
+                      size={26}
+                      color="#94a3b8"
+                      style={{ margin: "0 auto 0.5rem", display: "block" }}
+                    />
+                    <div style={{ fontWeight: 700, color: "#334155", marginBottom: "0.2rem" }}>
+                      No upcoming lessons scheduled
+                    </div>
+                    <div style={{ fontSize: "0.82rem" }}>
+                      Scheduled 1-on-1 tutoring sessions for your linked students will appear here.
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: "grid", gap: "0.75rem" }}>
+                    {filteredSessions.map((sess) => {
+                      const tutorName = sess.tutor?.name || sess.tutor_name || "Assigned Tutor";
+                      return (
+                        <div
+                          key={sess.id}
+                          style={{
+                            ...cardStyle,
+                            padding: "1.05rem 1.25rem",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: "0.85rem",
+                          }}
+                        >
+                          <div>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "0.45rem",
+                                marginBottom: "0.3rem",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: "0.7rem",
+                                  fontWeight: 700,
+                                  textTransform: "uppercase",
+                                  padding: "0.15rem 0.5rem",
+                                  borderRadius: "5px",
+                                  background: "#f0fdfa",
+                                  border: "1px solid #99f6e4",
+                                  color: "#0f766e",
+                                }}
+                              >
+                                {formatDisplayDate(sess.date)} &bull; {formatShortTime(sess.start_time)}{" "}
+                                - {formatShortTime(sess.end_time)}
+                              </span>
+                              {sess.student_name && (
+                                <span
+                                  style={{
+                                    fontSize: "0.7rem",
+                                    fontWeight: 700,
+                                    padding: "0.15rem 0.5rem",
+                                    borderRadius: "5px",
+                                    background: "#f0f9ff",
+                                    border: "1px solid #bae6fd",
+                                    color: "#0369a1",
+                                  }}
+                                >
+                                  {sess.student_name}
+                                </span>
+                              )}
+                              <span
+                                style={{
+                                  fontSize: "0.68rem",
+                                  fontWeight: 600,
+                                  textTransform: "capitalize",
+                                  padding: "0.15rem 0.45rem",
+                                  borderRadius: "5px",
+                                  background: "#f1f5f9",
+                                  color: "#475569",
+                                }}
+                              >
+                                {sess.status}
+                              </span>
+                            </div>
+                            <h3 style={{ fontSize: "1rem", fontWeight: 700, color: "#0f172a", margin: "0.15rem 0" }}>
+                              {sess.subject}
+                            </h3>
+                            <p style={{ color: "#64748b", fontSize: "0.82rem", margin: 0 }}>
+                              Assigned Tutor: <strong style={{ color: "#334155" }}>{tutorName}</strong>
+                            </p>
+                          </div>
+
+                          {sess.meeting_link && (
+                            <a
+                              href={sess.meeting_link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                padding: "0.5rem 0.95rem",
+                                background: "#f0fdfa",
+                                border: "1px solid #0d9488",
+                                color: "#0f766e",
+                                borderRadius: "8px",
+                                fontWeight: 700,
+                                fontSize: "0.8rem",
+                                textDecoration: "none",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "0.35rem",
+                              }}
+                            >
+                              <Video size={14} />
+                              <span>Join Lesson Room</span>
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {filteredRecentReports.length > 0 && (
+                <div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      marginBottom: "0.85rem",
+                      flexWrap: "wrap",
+                      gap: "0.75rem",
+                    }}
+                  >
+                    <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                      Recent Lesson Reports
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("reports")}
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        color: "#0d9488",
+                        fontSize: "0.8rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.2rem",
+                      }}
+                    >
+                      <span>View All Reports</span>
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+
+                  <div style={{ display: "grid", gap: "0.75rem" }}>
+                    {filteredRecentReports.slice(0, 3).map((report) => (
+                      <div key={report.id} style={{ ...cardStyle, padding: "1.05rem 1.25rem" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "flex-start",
+                            flexWrap: "wrap",
+                            gap: "0.65rem",
+                            marginBottom: "0.45rem",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.45rem" }}>
+                            <span
+                              style={{
+                                fontSize: "0.7rem",
+                                fontWeight: 700,
+                                padding: "0.15rem 0.5rem",
+                                borderRadius: "5px",
+                                background: "#f5f3ff",
+                                border: "1px solid #ddd6fe",
+                                color: "#6d28d9",
+                              }}
+                            >
+                              {report.subject} &bull; {formatDisplayDate(report.date)}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: "0.7rem",
+                                fontWeight: 700,
+                                padding: "0.15rem 0.5rem",
+                                borderRadius: "5px",
+                                background: "#f0f9ff",
+                                border: "1px solid #bae6fd",
+                                color: "#0369a1",
+                              }}
+                            >
+                              {report.student_name}
+                            </span>
+                          </div>
+
+                          <div
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "0.2rem",
+                              fontSize: "0.76rem",
+                              fontWeight: 700,
+                              color: "#334155",
+                            }}
+                          >
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <Star
+                                key={star}
+                                size={13}
+                                fill={star <= (report.student_engagement || 0) ? "#f59e0b" : "transparent"}
+                                color={star <= (report.student_engagement || 0) ? "#f59e0b" : "#cbd5e1"}
+                              />
+                            ))}
+                            <span style={{ marginLeft: "0.25rem" }}>{report.student_engagement}/5</span>
+                          </div>
+                        </div>
+
+                        <h3 style={{ fontSize: "0.96rem", fontWeight: 700, color: "#0f172a", margin: "0 0 0.25rem" }}>
+                          Topic Covered: {report.topics_covered}
+                        </h3>
+                        <div
+                          style={{
+                            fontSize: "0.8rem",
+                            color: "#64748b",
+                            marginBottom: report.notes_for_parents ? "0.55rem" : 0,
+                          }}
+                        >
+                          Tutor: <strong style={{ color: "#334155" }}>{report.tutor?.name || report.tutor_name}</strong>
+                        </div>
+                        {report.notes_for_parents && (
+                          <div
+                            style={{
+                              background: "#f8fafc",
+                              borderLeft: "3px solid #0d9488",
+                              padding: "0.55rem 0.8rem",
+                              borderRadius: "0 6px 6px 0",
+                              color: "#334155",
+                              fontSize: "0.82rem",
+                              lineHeight: 1.5,
+                            }}
+                          >
+                            &ldquo;{report.notes_for_parents}&rdquo;
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── 2. Students Tab (Compact Vertical Classic Rows + Disabled Cancelled Cards) ── */}
+          {activeTab === "children" && (
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "0.9rem",
+                  flexWrap: "wrap",
+                  gap: "0.75rem",
+                }}
+              >
+                <div>
+                  <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Enrolled Students
+                  </h2>
+                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0.15rem 0 0" }}>
+                    Manage your children&apos;s profiles, update login credentials, or enroll another student.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsEnrollChildOpen(true)}
+                  style={{
+                    padding: "0.48rem 0.9rem",
+                    borderRadius: "8px",
+                    border: "none",
+                    background: "#0d9488",
+                    color: "#ffffff",
+                    fontSize: "0.8rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
+                  }}
+                >
+                  <UserPlus size={14} />
+                  <span>Enroll New Student</span>
                 </button>
-              ))}
+              </div>
+
+              {loading && children.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <RefreshCw
+                    size={20}
+                    className="spin"
+                    style={{ margin: "0 auto 0.5rem", display: "block", color: "#0d9488" }}
+                  />
+                  Loading linked students…
+                </div>
+              ) : children.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <Users
+                    size={26}
+                    color="#94a3b8"
+                    style={{ margin: "0 auto 0.5rem", display: "block" }}
+                  />
+                  <div style={{ fontWeight: 700, color: "#334155", marginBottom: "0.2rem" }}>
+                    No linked students found
+                  </div>
+                  <div style={{ fontSize: "0.82rem", marginBottom: "0.9rem" }}>
+                    Enroll a child now to link them to your guardian account for admin onboarding.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsEnrollChildOpen(true)}
+                    style={{
+                      padding: "0.48rem 0.95rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#0d9488",
+                      color: "#ffffff",
+                      fontSize: "0.8rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                    }}
+                  >
+                    <UserPlus size={14} />
+                    <span>Enroll a Student</span>
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                  {children.map((child) => {
+                    const isSelected = selectedChildId === child.id;
+                    const cancelled = isChildCancelled(child);
+
+                    return (
+                      <div
+                        key={child.id}
+                        aria-disabled={cancelled}
+                        style={{
+                          background: cancelled ? "#f1f5f9" : "#ffffff",
+                          border: cancelled
+                            ? "1px solid #cbd5e1"
+                            : isSelected
+                            ? "1px solid #0d9488"
+                            : "1px solid #e2e8f0",
+                          borderLeft: cancelled
+                            ? "4px solid #94a3b8"
+                            : isSelected
+                            ? "4px solid #0d9488"
+                            : "1px solid #e2e8f0",
+                          borderRadius: "10px",
+                          padding: "1rem 1.2rem",
+                          boxShadow: cancelled ? "none" : "0 1px 2px rgba(15, 23, 42, 0.04)",
+                          opacity: cancelled ? 0.62 : 1,
+                          cursor: cancelled ? "not-allowed" : "default",
+                        }}
+                      >
+                        <div
+                          style={{
+                            pointerEvents: cancelled ? "none" : "auto",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: "1rem",
+                          }}
+                        >
+                          {/* Student Info */}
+                          <div style={{ flex: "1 1 340px", minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "0.4rem",
+                                marginBottom: "0.25rem",
+                              }}
+                            >
+                              <h3
+                                style={{
+                                  fontSize: "1.02rem",
+                                  fontWeight: 800,
+                                  color: cancelled ? "#64748b" : "#0f172a",
+                                  margin: 0,
+                                }}
+                              >
+                                {child.student_name}
+                              </h3>
+
+                              {child.relationship && (
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    textTransform: "capitalize",
+                                    padding: "0.1rem 0.45rem",
+                                    borderRadius: "999px",
+                                    background: "#f0fdfa",
+                                    border: "1px solid #99f6e4",
+                                    color: "#0f766e",
+                                  }}
+                                >
+                                  {child.relationship}
+                                </span>
+                              )}
+
+                              <span
+                                style={{
+                                  ...getStatusBadgeStyle(child.status),
+                                  fontSize: "0.68rem",
+                                  fontWeight: 700,
+                                  textTransform: "capitalize",
+                                  padding: "0.1rem 0.48rem",
+                                  borderRadius: "999px",
+                                }}
+                              >
+                                {child.status.replace(/_/g, " ")}
+                              </span>
+
+                              {!cancelled && child.is_onboarded === false && (
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 600,
+                                    padding: "0.1rem 0.48rem",
+                                    borderRadius: "999px",
+                                    background: "#eef2ff",
+                                    border: "1px solid #c7d2fe",
+                                    color: "#4338ca",
+                                  }}
+                                >
+                                  Pending Onboarding
+                                </span>
+                              )}
+
+                              {child.username && (
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 600,
+                                    fontFamily: "monospace",
+                                    padding: "0.1rem 0.45rem",
+                                    borderRadius: "999px",
+                                    background: "#f1f5f9",
+                                    border: "1px solid #e2e8f0",
+                                    color: "#475569",
+                                  }}
+                                >
+                                  @{child.username}
+                                </span>
+                              )}
+                            </div>
+
+                            <div style={{ fontSize: "0.8rem", color: "#64748b", marginBottom: "0.4rem" }}>
+                              <span>
+                                Level: <strong style={{ color: "#334155" }}>{child.level}</strong>
+                              </span>
+                              <span style={{ margin: "0 0.4rem" }}>&bull;</span>
+                              <span>
+                                Subjects:{" "}
+                                {child.subjects.length > 0 ? child.subjects.join(", ") : "None assigned"}
+                              </span>
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: "0.85rem",
+                                fontSize: "0.76rem",
+                                color: "#64748b",
+                              }}
+                            >
+                              <span>
+                                Upcoming: <strong style={{ color: "#0f172a" }}>{child.upcoming_lessons_count}</strong>
+                              </span>
+                              <span>
+                                Completed: <strong style={{ color: "#0f172a" }}>{child.completed_lessons_count}</strong>
+                              </span>
+                              <span>
+                                Tutors: <strong style={{ color: "#0f172a" }}>{child.assigned_tutors_count ?? 0}</strong>
+                              </span>
+                              {child.email && (
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+                                  <Mail size={12} color="#64748b" />
+                                  {child.email}
+                                </span>
+                              )}
+                              {child.phone && (
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+                                  <Phone size={12} color="#64748b" />
+                                  {child.phone}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Compact Action Buttons */}
+                          {cancelled ? (
+                            <div
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "0.35rem",
+                                fontSize: "0.76rem",
+                                fontWeight: 700,
+                                color: "#64748b",
+                                background: "#e2e8f0",
+                                padding: "0.4rem 0.75rem",
+                                borderRadius: "6px",
+                              }}
+                            >
+                              <Ban size={13} />
+                              <span>Enrollment Cancelled — Disabled</span>
+                            </div>
+                          ) : (
+                            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.4rem" }}>
+                              <button
+                                type="button"
+                                disabled={cancelled}
+                                onClick={() => {
+                                  setSelectedChildId(child.id);
+                                  setActiveTab("overview");
+                                }}
+                                style={{
+                                  padding: "0.38rem 0.7rem",
+                                  borderRadius: "6px",
+                                  border: isSelected ? "1px solid #0d9488" : "1px solid #cbd5e1",
+                                  background: isSelected ? "#0d9488" : "#ffffff",
+                                  color: isSelected ? "#ffffff" : "#334155",
+                                  fontSize: "0.75rem",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {isSelected ? "Selected" : "Select"}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={cancelled}
+                                onClick={() => {
+                                  setSelectedChildId(child.id);
+                                  setActiveTab("reports");
+                                }}
+                                style={{
+                                  padding: "0.38rem 0.65rem",
+                                  borderRadius: "6px",
+                                  border: "1px solid #e2e8f0",
+                                  background: "#f8fafc",
+                                  color: "#334155",
+                                  fontSize: "0.75rem",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "0.28rem",
+                                }}
+                              >
+                                <FileText size={12} color="#7c3aed" />
+                                <span>Reports</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={cancelled}
+                                onClick={() => {
+                                  setSelectedChildId(child.id);
+                                  setActiveTab("homework");
+                                }}
+                                style={{
+                                  padding: "0.38rem 0.65rem",
+                                  borderRadius: "6px",
+                                  border: "1px solid #e2e8f0",
+                                  background: "#f8fafc",
+                                  color: "#334155",
+                                  fontSize: "0.75rem",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "0.28rem",
+                                }}
+                              >
+                                <BookOpen size={12} color="#0284c7" />
+                                <span>Homework</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={cancelled}
+                                onClick={() => {
+                                  setSelectedChildId(child.id);
+                                  setActiveTab("attendance");
+                                }}
+                                style={{
+                                  padding: "0.38rem 0.65rem",
+                                  borderRadius: "6px",
+                                  border: "1px solid #e2e8f0",
+                                  background: "#f8fafc",
+                                  color: "#334155",
+                                  fontSize: "0.75rem",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "0.28rem",
+                                }}
+                              >
+                                <Clock size={12} color="#059669" />
+                                <span>Attendance</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={cancelled}
+                                onClick={() => openCredentialsModal(child)}
+                                style={{
+                                  padding: "0.38rem 0.7rem",
+                                  borderRadius: "6px",
+                                  border: "1px solid #99f6e4",
+                                  background: "#f0fdfa",
+                                  color: "#0f766e",
+                                  fontSize: "0.75rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "0.28rem",
+                                }}
+                              >
+                                <KeyRound size={12} />
+                                <span>Credentials</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── 3. Lesson Reports Tab ── */}
+          {activeTab === "reports" && (
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "0.9rem",
+                  flexWrap: "wrap",
+                  gap: "0.75rem",
+                }}
+              >
+                <div>
+                  <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Tutor Lesson Feedback Reports
+                  </h2>
+                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0.15rem 0 0" }}>
+                    Post-lesson summaries, topics covered, strengths, and areas for improvement.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchChildReports(selectedChildId, children, reportsPage)}
+                  disabled={loadingReports}
+                  style={{
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    color: "#334155",
+                    borderRadius: "8px",
+                    padding: "0.42rem 0.78rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    cursor: loadingReports ? "wait" : "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
+                  }}
+                >
+                  <RefreshCw size={13} className={loadingReports ? "spin" : ""} />
+                  <span>Refresh Reports</span>
+                </button>
+              </div>
+
+              {loadingReports && resolvedReports.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <RefreshCw
+                    size={20}
+                    className="spin"
+                    style={{ margin: "0 auto 0.5rem", display: "block", color: "#0d9488" }}
+                  />
+                  Loading lesson reports…
+                </div>
+              ) : resolvedReports.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <FileText
+                    size={26}
+                    color="#94a3b8"
+                    style={{ margin: "0 auto 0.5rem", display: "block" }}
+                  />
+                  <div style={{ fontWeight: 700, color: "#334155", marginBottom: "0.2rem" }}>
+                    No lesson reports yet
+                  </div>
+                  <div style={{ fontSize: "0.82rem" }}>
+                    Tutor summaries, topics covered, and parent notes will appear here after completed sessions.
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: "grid", gap: "0.85rem" }}>
+                    {resolvedReports.map((report) => {
+                      const tutorName = report.tutor?.name || report.tutor_name || "Assigned Tutor";
+                      return (
+                        <div key={report.id} style={{ ...cardStyle, padding: "1.15rem 1.3rem" }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "flex-start",
+                              flexWrap: "wrap",
+                              gap: "0.65rem",
+                              marginBottom: "0.55rem",
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.45rem" }}>
+                              <span
+                                style={{
+                                  fontSize: "0.7rem",
+                                  fontWeight: 700,
+                                  padding: "0.15rem 0.5rem",
+                                  borderRadius: "5px",
+                                  background: "#f5f3ff",
+                                  border: "1px solid #ddd6fe",
+                                  color: "#6d28d9",
+                                }}
+                              >
+                                {report.subject} &bull; {formatDisplayDate(report.date)}
+                                {report.session?.start_time
+                                  ? ` (${formatShortTime(report.session.start_time)}–${formatShortTime(
+                                      report.session.end_time
+                                    )})`
+                                  : ""}
+                              </span>
+                              {report.student_name && (
+                                <span
+                                  style={{
+                                    fontSize: "0.7rem",
+                                    fontWeight: 700,
+                                    padding: "0.15rem 0.5rem",
+                                    borderRadius: "5px",
+                                    background: "#f0f9ff",
+                                    border: "1px solid #bae6fd",
+                                    color: "#0369a1",
+                                  }}
+                                >
+                                  {report.student_name}
+                                </span>
+                              )}
+                              {report.attendance_status && (
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    textTransform: "capitalize",
+                                    padding: "0.15rem 0.45rem",
+                                    borderRadius: "5px",
+                                    background:
+                                      report.attendance_status === "present" ? "#ecfdf5" : "#fffbeb",
+                                    border:
+                                      report.attendance_status === "present"
+                                        ? "1px solid #a7f3d0"
+                                        : "1px solid #fde68a",
+                                    color:
+                                      report.attendance_status === "present" ? "#047857" : "#b45309",
+                                  }}
+                                >
+                                  Attendance: {report.attendance_status}
+                                </span>
+                              )}
+                            </div>
+
+                            <div
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "0.25rem",
+                                padding: "0.2rem 0.55rem",
+                                borderRadius: "6px",
+                                background: "#fffbeb",
+                                border: "1px solid #fde68a",
+                                fontSize: "0.75rem",
+                                fontWeight: 700,
+                                color: "#b45309",
+                              }}
+                            >
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <Star
+                                  key={star}
+                                  size={12}
+                                  fill={star <= (report.student_engagement || 0) ? "#f59e0b" : "transparent"}
+                                  color={star <= (report.student_engagement || 0) ? "#f59e0b" : "#cbd5e1"}
+                                />
+                              ))}
+                              <span style={{ marginLeft: "0.2rem" }}>
+                                Engagement {report.student_engagement}/5
+                              </span>
+                            </div>
+                          </div>
+
+                          <h3 style={{ fontSize: "1.02rem", fontWeight: 700, color: "#0f172a", margin: "0 0 0.2rem" }}>
+                            {report.topics_covered}
+                          </h3>
+                          <p style={{ color: "#64748b", fontSize: "0.82rem", margin: "0 0 0.75rem" }}>
+                            Reported by <strong style={{ color: "#334155" }}>{tutorName}</strong>
+                          </p>
+
+                          {(report.strengths || report.areas_for_improvement || report.homework_assigned) && (
+                            <div
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                                gap: "0.65rem",
+                                marginBottom: report.notes_for_parents ? "0.75rem" : 0,
+                              }}
+                            >
+                              {report.strengths && (
+                                <div
+                                  style={{
+                                    background: "#ecfdf5",
+                                    border: "1px solid #a7f3d0",
+                                    borderRadius: "8px",
+                                    padding: "0.6rem 0.8rem",
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      fontSize: "0.68rem",
+                                      fontWeight: 700,
+                                      color: "#047857",
+                                      textTransform: "uppercase",
+                                      marginBottom: "0.18rem",
+                                    }}
+                                  >
+                                    Strengths
+                                  </div>
+                                  <div style={{ fontSize: "0.82rem", color: "#065f46" }}>
+                                    {report.strengths}
+                                  </div>
+                                </div>
+                              )}
+                              {report.areas_for_improvement && (
+                                <div
+                                  style={{
+                                    background: "#fffbeb",
+                                    border: "1px solid #fde68a",
+                                    borderRadius: "8px",
+                                    padding: "0.6rem 0.8rem",
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      fontSize: "0.68rem",
+                                      fontWeight: 700,
+                                      color: "#b45309",
+                                      textTransform: "uppercase",
+                                      marginBottom: "0.18rem",
+                                    }}
+                                  >
+                                    Areas to Improve
+                                  </div>
+                                  <div style={{ fontSize: "0.82rem", color: "#78350f" }}>
+                                    {report.areas_for_improvement}
+                                  </div>
+                                </div>
+                              )}
+                              {report.homework_assigned && (
+                                <div
+                                  style={{
+                                    background: "#f0f9ff",
+                                    border: "1px solid #bae6fd",
+                                    borderRadius: "8px",
+                                    padding: "0.6rem 0.8rem",
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      fontSize: "0.68rem",
+                                      fontWeight: 700,
+                                      color: "#0369a1",
+                                      textTransform: "uppercase",
+                                      marginBottom: "0.18rem",
+                                    }}
+                                  >
+                                    Homework Assigned
+                                  </div>
+                                  <div style={{ fontSize: "0.82rem", color: "#0c4a6e" }}>
+                                    {report.homework_assigned}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {report.notes_for_parents && (
+                            <div
+                              style={{
+                                background: "#f8fafc",
+                                borderLeft: "3px solid #0d9488",
+                                padding: "0.65rem 0.9rem",
+                                borderRadius: "0 6px 6px 0",
+                                color: "#334155",
+                                fontSize: "0.84rem",
+                                lineHeight: 1.5,
+                              }}
+                            >
+                              &ldquo;{report.notes_for_parents}&rdquo;
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {selectedChildId !== "all" && reportsLastPage > 1 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: "0.75rem",
+                        marginTop: "1.1rem",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled={reportsPage <= 1 || loadingReports}
+                        onClick={() => fetchChildReports(selectedChildId, children, reportsPage - 1)}
+                        style={{
+                          padding: "0.4rem 0.85rem",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: reportsPage <= 1 ? "#94a3b8" : "#334155",
+                          fontSize: "0.78rem",
+                          fontWeight: 600,
+                          cursor: reportsPage <= 1 ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        Previous
+                      </button>
+                      <span style={{ fontSize: "0.8rem", color: "#64748b" }}>
+                        Page {reportsPage} of {reportsLastPage}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={reportsPage >= reportsLastPage || loadingReports}
+                        onClick={() => fetchChildReports(selectedChildId, children, reportsPage + 1)}
+                        style={{
+                          padding: "0.4rem 0.85rem",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: reportsPage >= reportsLastPage ? "#94a3b8" : "#334155",
+                          fontSize: "0.78rem",
+                          fontWeight: 600,
+                          cursor: reportsPage >= reportsLastPage ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* ── 4. Homework & Grades Tab ── */}
+          {activeTab === "homework" && (
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "0.95rem",
+                  flexWrap: "wrap",
+                  gap: "0.75rem",
+                }}
+              >
+                <div>
+                  <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Homework Assignments &amp; Grades
+                  </h2>
+                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0.15rem 0 0" }}>
+                    Track assigned tasks, student submissions, marks, and tutor feedback.
+                  </p>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                  {(
+                    [
+                      { key: "", label: "All" },
+                      { key: "active", label: "Active" },
+                      { key: "submitted", label: "Submitted" },
+                      { key: "graded", label: "Graded" },
+                      { key: "overdue", label: "Overdue" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => setAssignmentStatusFilter(item.key)}
+                      style={{
+                        padding: "0.36rem 0.7rem",
+                        borderRadius: "6px",
+                        border:
+                          assignmentStatusFilter === item.key
+                            ? "1px solid #0d9488"
+                            : "1px solid #cbd5e1",
+                        background: assignmentStatusFilter === item.key ? "#f0fdfa" : "#ffffff",
+                        color: assignmentStatusFilter === item.key ? "#0f766e" : "#475569",
+                        fontSize: "0.76rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {loadingAssignments && assignments.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <RefreshCw
+                    size={20}
+                    className="spin"
+                    style={{ margin: "0 auto 0.5rem", display: "block", color: "#0d9488" }}
+                  />
+                  Loading assignments…
+                </div>
+              ) : assignments.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <BookOpen
+                    size={26}
+                    color="#94a3b8"
+                    style={{ margin: "0 auto 0.5rem", display: "block" }}
+                  />
+                  <div style={{ fontWeight: 700, color: "#334155", marginBottom: "0.2rem" }}>
+                    {assignmentStatusFilter
+                      ? `No ${assignmentStatusFilter} assignments found`
+                      : stats.pending_assignments_count > 0
+                      ? `${stats.pending_assignments_count} pending assignment${
+                          stats.pending_assignments_count === 1 ? "" : "s"
+                        } recorded`
+                      : "No assignments to display"}
+                  </div>
+                  <div style={{ fontSize: "0.82rem" }}>
+                    Homework tasks and graded submissions will show up here when assigned by tutors.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: "0.85rem" }}>
+                  {assignments.map((hw) => {
+                    const fileHref = resolveStorageUrl(hw.file_path);
+                    const statusLower = (hw.status || "active").toLowerCase();
+                    const statusStyles =
+                      statusLower === "graded"
+                        ? { bg: "#ecfdf5", border: "#a7f3d0", color: "#047857" }
+                        : statusLower === "submitted"
+                        ? { bg: "#f0f9ff", border: "#bae6fd", color: "#0369a1" }
+                        : statusLower === "overdue" || statusLower === "late"
+                        ? { bg: "#fef2f2", border: "#fecaca", color: "#b91c1c" }
+                        : { bg: "#fffbeb", border: "#fde68a", color: "#b45309" };
+
+                    return (
+                      <div key={hw.id} style={{ ...cardStyle, padding: "1.15rem 1.3rem" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "flex-start",
+                            flexWrap: "wrap",
+                            gap: "1rem",
+                          }}
+                        >
+                          <div style={{ flex: 1, minWidth: "240px" }}>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "0.4rem",
+                                marginBottom: "0.35rem",
+                              }}
+                            >
+                              {hw.subject && (
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    textTransform: "uppercase",
+                                    padding: "0.15rem 0.45rem",
+                                    borderRadius: "5px",
+                                    background: "#f1f5f9",
+                                    color: "#334155",
+                                  }}
+                                >
+                                  {hw.subject}
+                                </span>
+                              )}
+                              {hw.student_name && (
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    padding: "0.15rem 0.5rem",
+                                    borderRadius: "5px",
+                                    background: "#f0f9ff",
+                                    border: "1px solid #bae6fd",
+                                    color: "#0369a1",
+                                  }}
+                                >
+                                  {hw.student_name}
+                                </span>
+                              )}
+                              <span
+                                style={{
+                                  fontSize: "0.7rem",
+                                  fontWeight: 600,
+                                  padding: "0.15rem 0.5rem",
+                                  borderRadius: "5px",
+                                  background: "#f8fafc",
+                                  border: "1px solid #e2e8f0",
+                                  color: "#64748b",
+                                }}
+                              >
+                                Due: {formatDateTimeFriendly(hw.due_date)}
+                              </span>
+                            </div>
+
+                            <h3 style={{ fontSize: "1.02rem", fontWeight: 700, color: "#0f172a", margin: "0.15rem 0" }}>
+                              {hw.title}
+                            </h3>
+                            {hw.description && (
+                              <p style={{ color: "#475569", fontSize: "0.84rem", margin: "0.3rem 0 0", lineHeight: 1.5 }}>
+                                {hw.description}
+                              </p>
+                            )}
+                            {hw.tutor?.name && (
+                              <p style={{ color: "#64748b", fontSize: "0.78rem", margin: "0.35rem 0 0" }}>
+                                Assigned by <strong style={{ color: "#334155" }}>{hw.tutor.name}</strong>
+                              </p>
+                            )}
+
+                            {hw.file_name && fileHref && (
+                              <div style={{ marginTop: "0.55rem" }}>
+                                <a
+                                  href={fileHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "0.35rem",
+                                    padding: "0.32rem 0.65rem",
+                                    borderRadius: "6px",
+                                    background: "#f0fdfa",
+                                    border: "1px solid #99f6e4",
+                                    color: "#0f766e",
+                                    fontSize: "0.75rem",
+                                    fontWeight: 600,
+                                    textDecoration: "none",
+                                  }}
+                                >
+                                  <Download size={13} />
+                                  <span>{hw.file_name}</span>
+                                </a>
+                              </div>
+                            )}
+
+                            {hw.feedback && (
+                              <div
+                                style={{
+                                  marginTop: "0.65rem",
+                                  background: "#ecfdf5",
+                                  borderLeft: "3px solid #10b981",
+                                  padding: "0.55rem 0.8rem",
+                                  borderRadius: "0 6px 6px 0",
+                                  color: "#065f46",
+                                  fontSize: "0.82rem",
+                                }}
+                              >
+                                Tutor Feedback: &ldquo;<em>{hw.feedback}</em>&rdquo;
+                              </div>
+                            )}
+
+                            {Array.isArray(hw.submissions) && hw.submissions.length > 0 && (
+                              <div style={{ marginTop: "0.75rem", display: "grid", gap: "0.45rem" }}>
+                                {hw.submissions.map((sub) => (
+                                  <div
+                                    key={sub.id}
+                                    style={{
+                                      background: "#f8fafc",
+                                      border: "1px solid #e2e8f0",
+                                      borderRadius: "8px",
+                                      padding: "0.6rem 0.8rem",
+                                      fontSize: "0.78rem",
+                                      color: "#334155",
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        flexWrap: "wrap",
+                                        gap: "0.5rem",
+                                        marginBottom: "0.2rem",
+                                      }}
+                                    >
+                                      <span style={{ fontWeight: 700, color: "#0369a1" }}>Student Submission</span>
+                                      {sub.submitted_at && (
+                                        <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
+                                          Submitted {formatDateTimeFriendly(sub.submitted_at)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {sub.content && (
+                                      <div style={{ marginBottom: sub.file_name ? "0.25rem" : 0 }}>
+                                        {sub.content}
+                                      </div>
+                                    )}
+                                    {sub.file_name && (
+                                      <div
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "0.3rem",
+                                          color: "#0d9488",
+                                          fontSize: "0.74rem",
+                                          fontWeight: 600,
+                                        }}
+                                      >
+                                        <Paperclip size={12} />
+                                        <span>{sub.file_name}</span>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div
+                            style={{
+                              textAlign: "right",
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "flex-end",
+                              gap: "0.4rem",
+                            }}
+                          >
+                            <span
+                              style={{
+                                padding: "0.22rem 0.6rem",
+                                borderRadius: "6px",
+                                background: statusStyles.bg,
+                                border: `1px solid ${statusStyles.border}`,
+                                color: statusStyles.color,
+                                fontSize: "0.74rem",
+                                fontWeight: 700,
+                                textTransform: "capitalize",
+                              }}
+                            >
+                              {hw.status || "Assigned"}
+                            </span>
+
+                            {hw.grade !== null && hw.grade !== undefined && (
+                              <div
+                                style={{
+                                  padding: "0.38rem 0.75rem",
+                                  borderRadius: "6px",
+                                  background: "#ecfdf5",
+                                  border: "1px solid #a7f3d0",
+                                  color: "#047857",
+                                  fontWeight: 800,
+                                  fontSize: "0.9rem",
+                                }}
+                              >
+                                {hw.grade}
+                                {hw.max_points ? ` / ${hw.max_points}` : ""}
+                              </div>
+                            )}
+
+                            {hw.graded_at && (
+                              <span style={{ fontSize: "0.7rem", color: "#64748b" }}>
+                                Graded {formatDateTimeFriendly(hw.graded_at)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── 5. Attendance Logs Tab ── */}
+          {activeTab === "attendance" && (
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "0.9rem",
+                  flexWrap: "wrap",
+                  gap: "0.75rem",
+                }}
+              >
+                <div>
+                  <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Session Attendance Logs
+                  </h2>
+                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0.15rem 0 0" }}>
+                    Join/leave timestamps, attended minutes, and verified session participation records.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchChildAttendance(selectedChildId, children)}
+                  disabled={loadingAttendances}
+                  style={{
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    color: "#334155",
+                    borderRadius: "8px",
+                    padding: "0.42rem 0.78rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    cursor: loadingAttendances ? "wait" : "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
+                  }}
+                >
+                  <RefreshCw size={13} className={loadingAttendances ? "spin" : ""} />
+                  <span>Refresh Attendance</span>
+                </button>
+              </div>
+
+              {loadingAttendances && attendances.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <RefreshCw
+                    size={20}
+                    className="spin"
+                    style={{ margin: "0 auto 0.5rem", display: "block", color: "#0d9488" }}
+                  />
+                  Loading attendance logs…
+                </div>
+              ) : attendances.length === 0 ? (
+                <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                  <Clock
+                    size={26}
+                    color="#94a3b8"
+                    style={{ margin: "0 auto 0.5rem", display: "block" }}
+                  />
+                  <div style={{ fontWeight: 700, color: "#334155", marginBottom: "0.2rem" }}>
+                    No attendance logs yet
+                  </div>
+                  <div style={{ fontSize: "0.82rem" }}>
+                    Join and leave timestamps will be recorded here whenever your child attends live lessons.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: "0.75rem" }}>
+                  {attendances.map((log) => (
+                    <div
+                      key={log.id}
+                      style={{
+                        ...cardStyle,
+                        padding: "1rem 1.25rem",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "0.85rem",
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: "0.45rem",
+                            marginBottom: "0.28rem",
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: "0.7rem",
+                              fontWeight: 700,
+                              padding: "0.15rem 0.5rem",
+                              borderRadius: "5px",
+                              background: "#f0fdfa",
+                              border: "1px solid #99f6e4",
+                              color: "#0f766e",
+                            }}
+                          >
+                            {formatDisplayDate(log.session?.date || log.joined_at)}
+                            {log.session?.start_time
+                              ? ` • ${formatShortTime(log.session.start_time)} - ${formatShortTime(
+                                  log.session.end_time
+                                )}`
+                              : ""}
+                          </span>
+                          {log.student_name && (
+                            <span
+                              style={{
+                                fontSize: "0.7rem",
+                                fontWeight: 700,
+                                padding: "0.15rem 0.5rem",
+                                borderRadius: "5px",
+                                background: "#f0f9ff",
+                                border: "1px solid #bae6fd",
+                                color: "#0369a1",
+                              }}
+                            >
+                              {log.student_name}
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 style={{ fontSize: "0.98rem", fontWeight: 700, color: "#0f172a", margin: "0.1rem 0 0.25rem" }}>
+                          {log.session?.subject || `Session #${log.lesson_session_id}`}
+                        </h3>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.9rem", fontSize: "0.8rem", color: "#64748b" }}>
+                          <span>
+                            Joined: <strong style={{ color: "#334155" }}>{formatTimeOnly(log.joined_at)}</strong>
+                          </span>
+                          <span>
+                            Left: <strong style={{ color: "#334155" }}>{formatTimeOnly(log.left_at)}</strong>
+                          </span>
+                          {typeof log.duration_minutes === "number" && (
+                            <span>
+                              Duration: <strong style={{ color: "#0d9488" }}>{log.duration_minutes} mins</strong>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                          padding: "0.32rem 0.72rem",
+                          borderRadius: "999px",
+                          background: log.verified ? "#ecfdf5" : "#fffbeb",
+                          border: `1px solid ${log.verified ? "#a7f3d0" : "#fde68a"}`,
+                          color: log.verified ? "#047857" : "#b45309",
+                          fontSize: "0.75rem",
+                          fontWeight: 700,
+                        }}
+                      >
+                        {log.verified ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                        <span>{log.verified ? "Verified Attendance" : "Pending Verification"}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* ── Key Metrics Cards ── */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: "1.25rem",
-            marginBottom: "2rem",
-          }}
-        >
-          <div
-            style={{
-              background: "rgba(15, 23, 42, 0.7)",
-              border: "1px solid rgba(255, 255, 255, 0.08)",
-              borderRadius: "12px",
-              padding: "1.25rem",
-            }}
-          >
-            <div style={{ color: "#94a3b8", fontSize: "0.8rem", fontWeight: 600 }}>Lesson Attendance</div>
-            <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "#20b2a4", marginTop: "0.3rem" }}>
-              {currentChild?.attendanceRate}%
-            </div>
-            <div style={{ fontSize: "0.75rem", color: "#10b981", marginTop: "0.2rem" }}>✓ Exemplary attendance</div>
-          </div>
-
-          <div
-            style={{
-              background: "rgba(15, 23, 42, 0.7)",
-              border: "1px solid rgba(255, 255, 255, 0.08)",
-              borderRadius: "12px",
-              padding: "1.25rem",
-            }}
-          >
-            <div style={{ color: "#94a3b8", fontSize: "0.8rem", fontWeight: 600 }}>Completed Lessons</div>
-            <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "#fff", marginTop: "0.3rem" }}>
-              {currentChild?.completedLessons}
-            </div>
-            <div style={{ fontSize: "0.75rem", color: "#94a3b8", marginTop: "0.2rem" }}>Total 1-on-1 hours</div>
-          </div>
-
-          <div
-            style={{
-              background: "rgba(15, 23, 42, 0.7)",
-              border: "1px solid rgba(255, 255, 255, 0.08)",
-              borderRadius: "12px",
-              padding: "1.25rem",
-            }}
-          >
-            <div style={{ color: "#94a3b8", fontSize: "0.8rem", fontWeight: 600 }}>Upcoming Scheduled</div>
-            <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "#ffd56b", marginTop: "0.3rem" }}>
-              {sessions.length}
-            </div>
-            <div style={{ fontSize: "0.75rem", color: "#94a3b8", marginTop: "0.2rem" }}>Next: {sessions[0]?.date || "TBD"}</div>
-          </div>
-
-          <div
-            style={{
-              background: "rgba(15, 23, 42, 0.7)",
-              border: "1px solid rgba(255, 255, 255, 0.08)",
-              borderRadius: "12px",
-              padding: "1.25rem",
-            }}
-          >
-            <div style={{ color: "#94a3b8", fontSize: "0.8rem", fontWeight: 600 }}>Active Homework</div>
-            <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "#38bdf8", marginTop: "0.3rem" }}>
-              {assignments.filter((a) => a.status === "assigned").length}
-            </div>
-            <div style={{ fontSize: "0.75rem", color: "#94a3b8", marginTop: "0.2rem" }}>Awaiting submission</div>
-          </div>
-        </div>
-
-        {/* ── Tabs Navigation ── */}
-        <div
-          style={{
-            display: "flex",
-            gap: "0.75rem",
-            borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
-            marginBottom: "1.75rem",
-            paddingBottom: "0.5rem",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab("overview")}
-            style={{
-              padding: "0.6rem 1rem",
-              background: activeTab === "overview" ? "rgba(32, 178, 164, 0.15)" : "transparent",
-              color: activeTab === "overview" ? "#20b2a4" : "#94a3b8",
-              border: "none",
-              borderRadius: "8px",
-              fontWeight: 700,
-              fontSize: "0.88rem",
-              cursor: "pointer",
-            }}
-          >
-            Upcoming Lessons
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("homework")}
-            style={{
-              padding: "0.6rem 1rem",
-              background: activeTab === "homework" ? "rgba(32, 178, 164, 0.15)" : "transparent",
-              color: activeTab === "homework" ? "#20b2a4" : "#94a3b8",
-              border: "none",
-              borderRadius: "8px",
-              fontWeight: 700,
-              fontSize: "0.88rem",
-              cursor: "pointer",
-            }}
-          >
-            Homework &amp; Grades
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("messages")}
-            style={{
-              padding: "0.6rem 1rem",
-              background: activeTab === "messages" ? "rgba(32, 178, 164, 0.15)" : "transparent",
-              color: activeTab === "messages" ? "#20b2a4" : "#94a3b8",
-              border: "none",
-              borderRadius: "8px",
-              fontWeight: 700,
-              fontSize: "0.88rem",
-              cursor: "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-            }}
-          >
-            <MessageSquare size={16} />
-            <span>Messages &amp; Support</span>
-            {chatUnreadCount > 0 && (
-              <span
-                style={{
-                  background: "#ef4444",
-                  color: "#fff",
-                  fontSize: "0.65rem",
-                  padding: "0.1rem 0.45rem",
-                  borderRadius: "10px",
-                  fontWeight: 800,
-                }}
-              >
-                {chatUnreadCount}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* ── Messages & Support Tab (GET /api/parent/chat-contacts & GET /api/chat/conversations) ── */}
+        {/* ── 6. Messages & Support Tab (Classic Light Chat Layout) ── */}
         {activeTab === "messages" && (
           <div
             style={{
+              ...cardStyle,
               display: "grid",
-              gridTemplateColumns: "minmax(300px, 360px) 1fr",
-              gap: "1.25rem",
-              minHeight: "650px",
-              background: "rgba(15, 23, 42, 0.75)",
-              border: "1px solid rgba(255, 255, 255, 0.08)",
-              borderRadius: "16px",
+              gridTemplateColumns: "minmax(280px, 340px) 1fr",
+              minHeight: "620px",
               overflow: "hidden",
             }}
           >
             {/* Left Column: Contacts & Conversations */}
             <div
               style={{
-                borderRight: "1px solid rgba(255, 255, 255, 0.08)",
+                borderRight: "1px solid #e2e8f0",
                 display: "flex",
                 flexDirection: "column",
-                background: "rgba(11, 22, 34, 0.6)",
+                background: "#f8fafc",
               }}
             >
-              {/* Sidebar Header & Search */}
               <div
                 style={{
-                  padding: "1rem 1.25rem",
-                  borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                  padding: "0.95rem 1.1rem",
+                  borderBottom: "1px solid #e2e8f0",
+                  background: "#ffffff",
                   display: "flex",
                   flexDirection: "column",
-                  gap: "0.75rem",
+                  gap: "0.65rem",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <h3 style={{ fontSize: "1rem", fontWeight: 800, color: "#fff", margin: 0 }}>
+                  <h3 style={{ fontSize: "0.96rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
                     Messages &amp; Tutors
                   </h3>
                   <button
                     type="button"
                     onClick={() => setShowNewConvModal(true)}
                     style={{
-                      padding: "0.35rem 0.75rem",
+                      padding: "0.32rem 0.68rem",
                       borderRadius: "6px",
-                      background: "rgba(32, 178, 164, 0.2)",
-                      border: "1px solid #20b2a4",
-                      color: "#20b2a4",
-                      fontSize: "0.75rem",
+                      background: "#f0fdfa",
+                      border: "1px solid #0d9488",
+                      color: "#0f766e",
+                      fontSize: "0.74rem",
                       fontWeight: 700,
                       cursor: "pointer",
                       display: "inline-flex",
@@ -1063,13 +3626,13 @@ export default function ParentDashboard() {
                       gap: "0.3rem",
                     }}
                   >
-                    <MessageSquare size={13} />
+                    <MessageSquare size={12} />
                     New Message
                   </button>
                 </div>
 
                 <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-                  <Search size={14} color="#64748b" style={{ position: "absolute", left: "0.7rem", pointerEvents: "none" }} />
+                  <Search size={14} color="#94a3b8" style={{ position: "absolute", left: "0.65rem", pointerEvents: "none" }} />
                   <input
                     type="text"
                     placeholder="Search tutors or messages..."
@@ -1077,11 +3640,11 @@ export default function ParentDashboard() {
                     onChange={(e) => setChatSearch(e.target.value)}
                     style={{
                       width: "100%",
-                      padding: "0.45rem 0.75rem 0.45rem 2.1rem",
+                      padding: "0.42rem 0.7rem 0.42rem 2rem",
                       borderRadius: "8px",
-                      border: "1px solid rgba(255, 255, 255, 0.1)",
-                      background: "rgba(15, 23, 42, 0.6)",
-                      color: "#f8fafc",
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      color: "#0f172a",
                       fontSize: "0.78rem",
                       outline: "none",
                     }}
@@ -1089,11 +3652,10 @@ export default function ParentDashboard() {
                 </div>
               </div>
 
-              {/* Contacts / Conversations List */}
-              <div style={{ flex: 1, overflowY: "auto", maxHeight: "560px" }}>
+              <div style={{ flex: 1, overflowY: "auto", maxHeight: "540px" }}>
                 {loadingConversations && loadingChatContacts ? (
-                  <div style={{ padding: "3rem 1.5rem", textAlign: "center", color: "#64748b" }}>
-                    <RefreshCw size={22} className="spin" style={{ margin: "0 auto 0.5rem", display: "block" }} />
+                  <div style={{ padding: "2.5rem 1.25rem", textAlign: "center", color: "#64748b" }}>
+                    <RefreshCw size={20} className="spin" style={{ margin: "0 auto 0.5rem", display: "block" }} />
                     <p style={{ fontSize: "0.8rem", margin: 0 }}>Loading tutors &amp; messages…</p>
                   </div>
                 ) : (() => {
@@ -1128,7 +3690,8 @@ export default function ParentDashboard() {
                     subject: "Platform & Account Support",
                     subtitle: matchedAdminConv?.latest_message?.body || "Direct line to Samin Admin Support",
                     unread_count: matchedAdminConv?.unread_count || 0,
-                    last_message_at: matchedAdminConv?.last_message_at || matchedAdminConv?.latest_message?.created_at || null,
+                    last_message_at:
+                      matchedAdminConv?.last_message_at || matchedAdminConv?.latest_message?.created_at || null,
                     isAdmin: true,
                   };
 
@@ -1154,7 +3717,8 @@ export default function ParentDashboard() {
                         ? `Tutor • ${contact.subject}`
                         : "Assigned Tutor",
                       unread_count: matchedConv?.unread_count || 0,
-                      last_message_at: matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
+                      last_message_at:
+                        matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
                       isAdmin: false,
                     };
                   });
@@ -1162,7 +3726,13 @@ export default function ParentDashboard() {
                   const otherConvItems = conversations
                     .filter((c) => {
                       const otherId = c.other_participants?.[0]?.id;
-                      if (c.id === adminItem.id || c.type === "parent_admin" || c.other_participants?.some((p) => p.role === "admin")) return false;
+                      if (
+                        c.id === adminItem.id ||
+                        c.type === "parent_admin" ||
+                        c.other_participants?.some((p) => p.role === "admin")
+                      ) {
+                        return false;
+                      }
                       return !tutorItems.some((ti) => ti.contact.user_id === otherId || ti.id === c.id);
                     })
                     .map((c) => ({
@@ -1182,14 +3752,17 @@ export default function ParentDashboard() {
                   const allItems = [adminItem, ...tutorItems, ...otherConvItems].filter((item) => {
                     if (!chatSearch.trim()) return true;
                     const q = chatSearch.toLowerCase();
-                    return item.name.toLowerCase().includes(q) || (item.subject || "").toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q);
+                    return (
+                      item.name.toLowerCase().includes(q) ||
+                      (item.subject || "").toLowerCase().includes(q) ||
+                      item.subtitle.toLowerCase().includes(q)
+                    );
                   });
 
                   return (
                     <div style={{ display: "flex", flexDirection: "column" }}>
                       {allItems.map((item) => {
                         const isSelected = activeConversation?.id === item.id;
-
                         return (
                           <div
                             key={item.key}
@@ -1202,52 +3775,75 @@ export default function ParentDashboard() {
                               }
                             }}
                             style={{
-                              padding: "0.85rem 1.1rem",
-                              borderBottom: "1px solid rgba(255, 255, 255, 0.05)",
+                              padding: "0.8rem 1rem",
+                              borderBottom: "1px solid #e2e8f0",
                               cursor: "pointer",
-                              background: isSelected ? "rgba(32, 178, 164, 0.15)" : "transparent",
-                              borderLeft: isSelected ? "3px solid #20b2a4" : "3px solid transparent",
+                              background: isSelected ? "#f0fdfa" : "transparent",
+                              borderLeft: isSelected ? "3px solid #0d9488" : "3px solid transparent",
                               transition: "background 0.15s ease",
                             }}
                           >
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
                               <div
                                 style={{
                                   width: "36px",
                                   height: "36px",
                                   borderRadius: "50%",
                                   background: item.isAdmin
-                                    ? "linear-gradient(135deg,#0284c7,#0369a1)"
+                                    ? "#0284c7"
                                     : item.hasHistory
-                                    ? "linear-gradient(135deg,#20b2a4,#0d9488)"
-                                    : "rgba(255, 255, 255, 0.1)",
+                                    ? "#0d9488"
+                                    : "#94a3b8",
                                   color: "#fff",
                                   display: "flex",
                                   alignItems: "center",
                                   justifyContent: "center",
-                                  fontWeight: 800,
+                                  fontWeight: 700,
                                   fontSize: "0.82rem",
                                   flexShrink: 0,
                                   overflow: "hidden",
                                 }}
                               >
                                 {item.isAdmin ? (
-                                  <ShieldCheck size={18} />
-                                ) : (item.contact?.profile_photo_url || (item.contact as any)?.photo) ? (
-                                  <img src={item.contact?.profile_photo_url || (item.contact as any)?.photo} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                                  <ShieldCheck size={17} />
+                                ) : item.contact?.profile_photo_url || (item.contact as any)?.photo ? (
+                                  <img
+                                    src={item.contact?.profile_photo_url || (item.contact as any)?.photo}
+                                    alt={item.name}
+                                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                  />
                                 ) : (
                                   item.name?.charAt(0) || "T"
                                 )}
                               </div>
 
                               <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.15rem" }}>
-                                  <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    marginBottom: "0.12rem",
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: "0.82rem",
+                                      fontWeight: 700,
+                                      color: "#0f172a",
+                                      whiteSpace: "nowrap",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                    }}
+                                  >
                                     {item.name}
                                   </span>
                                   {item.last_message_at && (
                                     <span style={{ fontSize: "0.68rem", color: "#64748b" }}>
-                                      {new Date(item.last_message_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
+                                      {new Date(item.last_message_at).toLocaleDateString("en-GB", {
+                                        day: "numeric",
+                                        month: "short",
+                                      })}
                                     </span>
                                   )}
                                 </div>
@@ -1256,7 +3852,7 @@ export default function ParentDashboard() {
                                   <p
                                     style={{
                                       fontSize: "0.72rem",
-                                      color: "#94a3b8",
+                                      color: "#64748b",
                                       margin: 0,
                                       whiteSpace: "nowrap",
                                       overflow: "hidden",
@@ -1296,7 +3892,7 @@ export default function ParentDashboard() {
             </div>
 
             {/* Right Column: Active Conversation */}
-            <div style={{ display: "flex", flexDirection: "column", background: "rgba(11, 22, 34, 0.4)" }}>
+            <div style={{ display: "flex", flexDirection: "column", background: "#ffffff" }}>
               {!activeConversation ? (
                 <div
                   style={{
@@ -1312,86 +3908,88 @@ export default function ParentDashboard() {
                 >
                   <div
                     style={{
-                      width: "56px",
-                      height: "56px",
+                      width: "52px",
+                      height: "52px",
                       borderRadius: "50%",
-                      background: "rgba(32, 178, 164, 0.15)",
-                      color: "#20b2a4",
+                      background: "#f0fdfa",
+                      border: "1px solid #99f6e4",
+                      color: "#0d9488",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      marginBottom: "1rem",
+                      marginBottom: "0.85rem",
                     }}
                   >
-                    <MessageSquare size={28} />
+                    <MessageSquare size={24} />
                   </div>
-                  <h3 style={{ fontSize: "1.05rem", fontWeight: 700, color: "#fff", margin: "0 0 0.4rem 0" }}>
+                  <h3 style={{ fontSize: "1rem", fontWeight: 700, color: "#0f172a", margin: "0 0 0.35rem" }}>
                     Select a Conversation
                   </h3>
-                  <p style={{ fontSize: "0.82rem", color: "#94a3b8", maxWidth: "360px", margin: 0, lineHeight: 1.5 }}>
+                  <p style={{ fontSize: "0.82rem", color: "#64748b", maxWidth: "360px", margin: 0, lineHeight: 1.5 }}>
                     Choose your child&apos;s assigned tutor or Admin Support to discuss progress, schedule queries, or lesson materials.
                   </p>
                 </div>
               ) : (
                 <>
-                  {/* Conversation Header */}
                   <div
                     style={{
-                      padding: "0.9rem 1.25rem",
-                      borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
-                      background: "rgba(15, 23, 42, 0.6)",
+                      padding: "0.85rem 1.15rem",
+                      borderBottom: "1px solid #e2e8f0",
+                      background: "#f8fafc",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
                       <div
                         style={{
-                          width: "36px",
-                          height: "36px",
+                          width: "34px",
+                          height: "34px",
                           borderRadius: "50%",
-                          background:
-                            activeConversation.type === "parent_admin"
-                              ? "linear-gradient(135deg,#0284c7,#0369a1)"
-                              : "linear-gradient(135deg,#20b2a4,#0d9488)",
+                          background: activeConversation.type === "parent_admin" ? "#0284c7" : "#0d9488",
                           color: "#fff",
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
-                          fontWeight: 800,
-                          fontSize: "0.85rem",
+                          fontWeight: 700,
+                          fontSize: "0.84rem",
                         }}
                       >
                         {activeConversation.type === "parent_admin" ? (
-                          <ShieldCheck size={18} />
+                          <ShieldCheck size={17} />
                         ) : (
                           activeConversation.other_participants?.[0]?.name?.charAt(0) || "T"
                         )}
                       </div>
                       <div>
                         <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                          <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "#fff" }}>
-                            {activeConversation.other_participants?.[0]?.name || activeConversation.subject || "Chat"}
+                          <span style={{ fontSize: "0.86rem", fontWeight: 700, color: "#0f172a" }}>
+                            {activeConversation.other_participants?.[0]?.name ||
+                              activeConversation.subject ||
+                              "Chat"}
                           </span>
                           <span
                             style={{
-                              fontSize: "0.64rem",
+                              fontSize: "0.62rem",
                               fontWeight: 700,
                               textTransform: "uppercase",
                               padding: "0.1rem 0.4rem",
                               borderRadius: "4px",
                               background:
+                                activeConversation.type === "parent_admin" ? "#f0f9ff" : "#f0fdfa",
+                              border:
                                 activeConversation.type === "parent_admin"
-                                  ? "rgba(14, 165, 233, 0.2)"
-                                  : "rgba(32, 178, 164, 0.2)",
-                              color: activeConversation.type === "parent_admin" ? "#38bdf8" : "#20b2a4",
+                                  ? "1px solid #bae6fd"
+                                  : "1px solid #99f6e4",
+                              color:
+                                activeConversation.type === "parent_admin" ? "#0369a1" : "#0f766e",
                             }}
                           >
                             {activeConversation.type === "parent_admin" ? "Admin Support" : "Tutor"}
                           </span>
                         </div>
-                        <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
+                        <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
                           {activeConversation.subject || "Direct Message Thread"}
                         </span>
                       </div>
@@ -1402,12 +4000,13 @@ export default function ParentDashboard() {
                       onClick={() => fetchMessages(activeConversation.id)}
                       disabled={loadingMessages}
                       style={{
-                        padding: "0.35rem 0.65rem",
+                        padding: "0.32rem 0.62rem",
                         borderRadius: "6px",
-                        background: "rgba(255, 255, 255, 0.05)",
-                        border: "1px solid rgba(255, 255, 255, 0.1)",
-                        color: "#94a3b8",
+                        background: "#ffffff",
+                        border: "1px solid #cbd5e1",
+                        color: "#475569",
                         fontSize: "0.74rem",
+                        fontWeight: 600,
                         cursor: "pointer",
                         display: "inline-flex",
                         alignItems: "center",
@@ -1424,11 +4023,12 @@ export default function ParentDashboard() {
                     style={{
                       flex: 1,
                       overflowY: "auto",
-                      padding: "1.25rem",
+                      padding: "1.15rem",
                       display: "flex",
                       flexDirection: "column",
-                      gap: "0.85rem",
-                      maxHeight: "480px",
+                      gap: "0.8rem",
+                      maxHeight: "460px",
+                      background: "#ffffff",
                     }}
                   >
                     {loadingMessages && messages.length === 0 ? (
@@ -1438,7 +4038,9 @@ export default function ParentDashboard() {
                       </div>
                     ) : messages.length === 0 ? (
                       <div style={{ textAlign: "center", padding: "3rem", color: "#64748b" }}>
-                        <p style={{ fontSize: "0.84rem", margin: 0 }}>No messages yet. Send a message to start the conversation!</p>
+                        <p style={{ fontSize: "0.84rem", margin: 0 }}>
+                          No messages yet. Send a message to start the conversation!
+                        </p>
                       </div>
                     ) : (
                       messages.map((msg) => {
@@ -1462,18 +4064,21 @@ export default function ParentDashboard() {
                                 gap: "0.4rem",
                                 fontSize: "0.68rem",
                                 color: "#64748b",
-                                marginBottom: "0.2rem",
+                                marginBottom: "0.18rem",
                                 alignSelf: isOwn ? "flex-end" : "flex-start",
                               }}
                             >
-                              <span style={{ fontWeight: 600, color: isOwn ? "#20b2a4" : "#94a3b8" }}>
+                              <span style={{ fontWeight: 700, color: isOwn ? "#0d9488" : "#334155" }}>
                                 {isOwn ? "You" : msg.sender?.name || "Participant"}
                               </span>
                               <span>•</span>
                               <span>
                                 {msg.created_at_human ||
                                   (msg.created_at
-                                    ? new Date(msg.created_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+                                    ? new Date(msg.created_at).toLocaleTimeString("en-GB", {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })
                                     : "")}
                               </span>
                               {msg.edited_at && <span style={{ fontStyle: "italic" }}>(edited)</span>}
@@ -1481,22 +4086,21 @@ export default function ParentDashboard() {
 
                             <div
                               style={{
-                                padding: "0.7rem 0.95rem",
+                                padding: "0.65rem 0.9rem",
                                 borderRadius: isOwn ? "12px 12px 2px 12px" : "12px 12px 12px 2px",
                                 background: msg.is_deleted
-                                  ? "rgba(239, 68, 68, 0.1)"
+                                  ? "#fef2f2"
                                   : isOwn
-                                  ? "#20b2a4"
-                                  : "rgba(30, 41, 59, 0.85)",
+                                  ? "#0d9488"
+                                  : "#f1f5f9",
                                 border: msg.is_deleted
-                                  ? "1px dashed rgba(239, 68, 68, 0.3)"
+                                  ? "1px dashed #fca5a5"
                                   : isOwn
                                   ? "none"
-                                  : "1px solid rgba(255, 255, 255, 0.08)",
-                                color: msg.is_deleted ? "#fca5a5" : "#fff",
+                                  : "1px solid #e2e8f0",
+                                color: msg.is_deleted ? "#b91c1c" : isOwn ? "#ffffff" : "#0f172a",
                                 fontSize: "0.82rem",
                                 lineHeight: 1.45,
-                                position: "relative",
                               }}
                             >
                               {msg.is_deleted ? (
@@ -1505,10 +4109,14 @@ export default function ParentDashboard() {
                                 </span>
                               ) : (
                                 <>
-                                  {msg.body && <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{msg.body}</div>}
+                                  {msg.body && (
+                                    <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                                      {msg.body}
+                                    </div>
+                                  )}
 
                                   {msg.attachment_url && (
-                                    <div style={{ marginTop: msg.body ? "0.5rem" : "0" }}>
+                                    <div style={{ marginTop: msg.body ? "0.45rem" : "0" }}>
                                       <a
                                         href={msg.attachment_url}
                                         target="_blank"
@@ -1517,51 +4125,57 @@ export default function ParentDashboard() {
                                           display: "inline-flex",
                                           alignItems: "center",
                                           gap: "0.35rem",
-                                          padding: "0.35rem 0.65rem",
+                                          padding: "0.3rem 0.6rem",
                                           borderRadius: "6px",
-                                          background: "rgba(0, 0, 0, 0.25)",
-                                          color: "#fff",
+                                          background: isOwn
+                                            ? "rgba(255, 255, 255, 0.18)"
+                                            : "#ffffff",
+                                          border: isOwn ? "none" : "1px solid #cbd5e1",
+                                          color: isOwn ? "#ffffff" : "#0f766e",
                                           fontSize: "0.74rem",
                                           textDecoration: "none",
                                         }}
                                       >
-                                        <Paperclip size={13} />
+                                        <Paperclip size={12} />
                                         <span>{msg.attachment_name || "Attachment"}</span>
                                       </a>
                                     </div>
                                   )}
 
-                                  {/* Reactions list */}
-                                  {msg.reactions && Array.isArray(msg.reactions) && msg.reactions.length > 0 && (
-                                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginTop: "0.4rem" }}>
-                                      {msg.reactions.map((r: any, rIdx: number) => (
-                                        <span
-                                          key={rIdx}
-                                          onClick={() => handleToggleReaction(msg.id, r.emoji || r)}
-                                          style={{
-                                            fontSize: "0.7rem",
-                                            background: "rgba(0,0,0,0.3)",
-                                            padding: "0.1rem 0.35rem",
-                                            borderRadius: "10px",
-                                            cursor: "pointer",
-                                          }}
-                                        >
-                                          {r.emoji || r}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
+                                  {msg.reactions &&
+                                    Array.isArray(msg.reactions) &&
+                                    msg.reactions.length > 0 && (
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginTop: "0.35rem" }}>
+                                        {msg.reactions.map((r: any, rIdx: number) => (
+                                          <span
+                                            key={rIdx}
+                                            onClick={() => handleToggleReaction(msg.id, r.emoji || r)}
+                                            style={{
+                                              fontSize: "0.7rem",
+                                              background: isOwn
+                                                ? "rgba(255,255,255,0.2)"
+                                                : "#ffffff",
+                                              border: isOwn ? "none" : "1px solid #cbd5e1",
+                                              padding: "0.1rem 0.35rem",
+                                              borderRadius: "10px",
+                                              cursor: "pointer",
+                                            }}
+                                          >
+                                            {r.emoji || r}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
                                 </>
                               )}
                             </div>
 
-                            {/* Action toolbar on hover / below */}
                             {canModify && (
                               <div
                                 style={{
                                   display: "flex",
-                                  gap: "0.4rem",
-                                  marginTop: "0.2rem",
+                                  gap: "0.35rem",
+                                  marginTop: "0.18rem",
                                   alignSelf: isOwn ? "flex-end" : "flex-start",
                                   fontSize: "0.68rem",
                                 }}
@@ -1573,15 +4187,15 @@ export default function ParentDashboard() {
                                     setEditingMessageText(msg.body || "");
                                     setIsEditingMessage(true);
                                   }}
-                                  style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", padding: "0.1rem 0.3rem" }}
+                                  style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", padding: "0.1rem 0.25rem" }}
                                 >
                                   Edit
                                 </button>
-                                <span style={{ color: "rgba(255,255,255,0.1)" }}>•</span>
+                                <span style={{ color: "#cbd5e1" }}>•</span>
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteMessage(msg.id)}
-                                  style={{ background: "none", border: "none", color: "#ef4444", cursor: "pointer", padding: "0.1rem 0.3rem" }}
+                                  style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", padding: "0.1rem 0.25rem" }}
                                 >
                                   Delete
                                 </button>
@@ -1597,16 +4211,16 @@ export default function ParentDashboard() {
                   <form
                     onSubmit={isEditingMessage ? handleEditMessage : handleSendMessage}
                     style={{
-                      padding: "0.85rem 1.1rem",
-                      borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-                      background: "rgba(15, 23, 42, 0.8)",
+                      padding: "0.8rem 1rem",
+                      borderTop: "1px solid #e2e8f0",
+                      background: "#f8fafc",
                       display: "flex",
                       flexDirection: "column",
                       gap: "0.45rem",
                     }}
                   >
                     {isEditingMessage && (
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.72rem", color: "#38bdf8" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.72rem", color: "#0284c7" }}>
                         <span>Editing message...</span>
                         <button
                           type="button"
@@ -1628,12 +4242,12 @@ export default function ParentDashboard() {
                           display: "inline-flex",
                           alignItems: "center",
                           gap: "0.4rem",
-                          background: "rgba(32, 178, 164, 0.15)",
-                          border: "1px solid #20b2a4",
+                          background: "#f0fdfa",
+                          border: "1px solid #99f6e4",
                           borderRadius: "6px",
                           padding: "0.2rem 0.5rem",
                           fontSize: "0.72rem",
-                          color: "#20b2a4",
+                          color: "#0f766e",
                           width: "fit-content",
                         }}
                       >
@@ -1642,7 +4256,7 @@ export default function ParentDashboard() {
                         <button
                           type="button"
                           onClick={() => setMessageFile(null)}
-                          style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer", display: "flex" }}
+                          style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", display: "flex" }}
                         >
                           <X size={12} />
                         </button>
@@ -1654,14 +4268,18 @@ export default function ParentDashboard() {
                         type="text"
                         placeholder="Type a message to tutor or admin..."
                         value={isEditingMessage ? editingMessageText : messageBody}
-                        onChange={(e) => (isEditingMessage ? setEditingMessageText(e.target.value) : setMessageBody(e.target.value))}
+                        onChange={(e) =>
+                          isEditingMessage
+                            ? setEditingMessageText(e.target.value)
+                            : setMessageBody(e.target.value)
+                        }
                         style={{
                           flex: 1,
-                          padding: "0.55rem 0.85rem",
+                          padding: "0.52rem 0.8rem",
                           borderRadius: "8px",
-                          border: "1px solid rgba(255, 255, 255, 0.12)",
-                          background: "rgba(7, 15, 24, 0.7)",
-                          color: "#fff",
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: "#0f172a",
                           fontSize: "0.82rem",
                           outline: "none",
                         }}
@@ -1670,11 +4288,11 @@ export default function ParentDashboard() {
                       {!isEditingMessage && (
                         <label
                           style={{
-                            padding: "0.5rem 0.65rem",
+                            padding: "0.48rem 0.62rem",
                             borderRadius: "8px",
-                            border: "1px solid rgba(255, 255, 255, 0.1)",
-                            background: "rgba(255, 255, 255, 0.05)",
-                            color: "#94a3b8",
+                            border: "1px solid #cbd5e1",
+                            background: "#ffffff",
+                            color: "#475569",
                             cursor: "pointer",
                             display: "flex",
                             alignItems: "center",
@@ -1695,16 +4313,24 @@ export default function ParentDashboard() {
 
                       <button
                         type="submit"
-                        disabled={isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile)}
+                        disabled={
+                          isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile)
+                        }
                         style={{
-                          padding: "0.55rem 1rem",
+                          padding: "0.52rem 0.95rem",
                           borderRadius: "8px",
                           border: "none",
-                          background: isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile) ? "rgba(255,255,255,0.1)" : "#20b2a4",
-                          color: "#fff",
+                          background:
+                            isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile)
+                              ? "#cbd5e1"
+                              : "#0d9488",
+                          color: "#ffffff",
                           fontSize: "0.8rem",
                           fontWeight: 700,
-                          cursor: isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile) ? "not-allowed" : "pointer",
+                          cursor:
+                            isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile)
+                              ? "not-allowed"
+                              : "pointer",
                           display: "inline-flex",
                           alignItems: "center",
                           gap: "0.35rem",
@@ -1727,8 +4353,8 @@ export default function ParentDashboard() {
             style={{
               position: "fixed",
               inset: 0,
-              background: "rgba(0, 0, 0, 0.75)",
-              backdropFilter: "blur(6px)",
+              background: "rgba(15, 23, 42, 0.5)",
+              backdropFilter: "blur(3px)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -1740,33 +4366,41 @@ export default function ParentDashboard() {
             <div
               onClick={(e) => e.stopPropagation()}
               style={{
-                background: "#0b1622",
-                border: "1px solid rgba(255, 255, 255, 0.12)",
-                borderRadius: "16px",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "14px",
                 width: "100%",
                 maxWidth: "460px",
-                padding: "1.5rem",
+                padding: "1.4rem",
                 display: "flex",
                 flexDirection: "column",
-                gap: "1rem",
-                boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)",
+                gap: "0.9rem",
+                boxShadow: "0 20px 45px -12px rgba(15, 23, 42, 0.22)",
               }}
             >
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div>
-                  <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff", margin: 0 }}>
+                  <h3 style={{ fontSize: "1.02rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
                     Start New Conversation
                   </h3>
-                  <p style={{ fontSize: "0.75rem", color: "#94a3b8", margin: "0.2rem 0 0" }}>
+                  <p style={{ fontSize: "0.76rem", color: "#64748b", margin: "0.18rem 0 0" }}>
                     Select your child&apos;s tutor or Admin Support to message.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowNewConvModal(false)}
-                  style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer" }}
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: "8px",
+                    padding: "0.3rem",
+                    color: "#64748b",
+                    cursor: "pointer",
+                    display: "flex",
+                  }}
                 >
-                  <X size={18} />
+                  <X size={16} />
                 </button>
               </div>
 
@@ -1777,17 +4411,18 @@ export default function ParentDashboard() {
                 onChange={(e) => setContactModalSearch(e.target.value)}
                 style={{
                   width: "100%",
-                  padding: "0.5rem 0.8rem",
+                  padding: "0.5rem 0.78rem",
                   borderRadius: "8px",
-                  border: "1px solid rgba(255, 255, 255, 0.1)",
-                  background: "rgba(15, 23, 42, 0.6)",
-                  color: "#fff",
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  color: "#0f172a",
                   fontSize: "0.8rem",
                   outline: "none",
+                  boxSizing: "border-box",
                 }}
               />
 
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxHeight: "300px", overflowY: "auto" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", maxHeight: "300px", overflowY: "auto" }}>
                 {(() => {
                   const adminContact = adminSupportContact || {
                     user_id: "admin",
@@ -1799,7 +4434,9 @@ export default function ParentDashboard() {
                   };
 
                   const allContacts = [adminContact, ...chatContacts].filter((c) =>
-                    contactModalSearch ? c.name.toLowerCase().includes(contactModalSearch.toLowerCase()) : true
+                    contactModalSearch
+                      ? c.name.toLowerCase().includes(contactModalSearch.toLowerCase())
+                      : true
                   );
 
                   return allContacts.map((contact) => {
@@ -1811,39 +4448,38 @@ export default function ParentDashboard() {
                         key={contact.user_id}
                         onClick={() => !isLaunching && handleLaunchContactChat(contact)}
                         style={{
-                          padding: "0.75rem 0.9rem",
-                          borderRadius: "10px",
-                          border: "1px solid rgba(255, 255, 255, 0.08)",
-                          background: "rgba(15, 23, 42, 0.5)",
+                          padding: "0.68rem 0.85rem",
+                          borderRadius: "8px",
+                          border: "1px solid #e2e8f0",
+                          background: "#f8fafc",
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "space-between",
                           cursor: isLaunching ? "wait" : "pointer",
-                          transition: "all 0.15s",
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.7rem" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
                           <div
                             style={{
-                              width: "36px",
-                              height: "36px",
+                              width: "34px",
+                              height: "34px",
                               borderRadius: "50%",
-                              background: isAdmin
-                                ? "linear-gradient(135deg,#0284c7,#0369a1)"
-                                : "linear-gradient(135deg,#20b2a4,#0d9488)",
+                              background: isAdmin ? "#0284c7" : "#0d9488",
                               color: "#fff",
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
-                              fontWeight: 800,
-                              fontSize: "0.82rem",
+                              fontWeight: 700,
+                              fontSize: "0.8rem",
                             }}
                           >
-                            {isAdmin ? <ShieldCheck size={18} /> : contact.name?.charAt(0) || "T"}
+                            {isAdmin ? <ShieldCheck size={17} /> : contact.name?.charAt(0) || "T"}
                           </div>
                           <div>
-                            <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "#fff" }}>{contact.name}</div>
-                            <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
+                            <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a" }}>
+                              {contact.name}
+                            </div>
+                            <div style={{ fontSize: "0.72rem", color: "#64748b" }}>
                               {isAdmin ? "Samin Admin Support" : contact.subject || "Assigned Tutor"}
                             </div>
                           </div>
@@ -1853,10 +4489,10 @@ export default function ParentDashboard() {
                           type="button"
                           disabled={isLaunching}
                           style={{
-                            padding: "0.35rem 0.7rem",
+                            padding: "0.32rem 0.68rem",
                             borderRadius: "6px",
-                            background: "#20b2a4",
-                            color: "#fff",
+                            background: "#0d9488",
+                            color: "#ffffff",
                             border: "none",
                             fontSize: "0.72rem",
                             fontWeight: 700,
@@ -1879,173 +4515,286 @@ export default function ParentDashboard() {
           <div
             style={{
               position: "fixed",
-              bottom: "2rem",
-              right: "2rem",
-              background: "#0f172a",
-              color: "#fff",
-              border: "1px solid #20b2a4",
+              bottom: "1.75rem",
+              right: "1.75rem",
+              background: "#ffffff",
+              color: "#0f172a",
+              border: "1px solid #99f6e4",
+              borderLeft: "4px solid #0d9488",
               borderRadius: "10px",
-              padding: "0.75rem 1.25rem",
+              padding: "0.72rem 1.15rem",
               fontSize: "0.82rem",
               fontWeight: 600,
-              boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
+              boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
               zIndex: 9999,
               display: "flex",
               alignItems: "center",
               gap: "0.5rem",
             }}
           >
-            <CheckCircle2 size={16} color="#20b2a4" />
+            <CheckCircle2 size={16} color="#0d9488" />
             <span>{toastMessage}</span>
           </div>
         )}
-        {activeTab === "overview" && (
-          <div>
-            <div style={{ display: "grid", gap: "1rem" }}>
-              {sessions.map((sess) => (
-                <div
-                  key={sess.id}
+
+        {/* ── Update Child Credentials Modal (PATCH /api/parent/children/{studentId}/credentials) ── */}
+        {credModalChild && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(15, 23, 42, 0.5)",
+              backdropFilter: "blur(3px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 1100,
+              padding: "1rem",
+            }}
+            onClick={() => !savingCredentials && setCredModalChild(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "14px",
+                width: "100%",
+                maxWidth: "460px",
+                padding: "1.5rem",
+                boxShadow: "0 20px 45px -12px rgba(15, 23, 42, 0.22)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: "1rem",
+                  marginBottom: "1rem",
+                  paddingBottom: "0.85rem",
+                  borderBottom: "1px solid #f1f5f9",
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                      color: "#0d9488",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      marginBottom: "0.2rem",
+                    }}
+                  >
+                    <KeyRound size={14} />
+                    <span>Child Account Access</span>
+                  </div>
+                  <h3 style={{ fontSize: "1.1rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Update Credentials for {credModalChild.student_name}
+                  </h3>
+                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0.2rem 0 0" }}>
+                    Reset your child&apos;s student portal password using their assigned username below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingCredentials}
+                  onClick={() => setCredModalChild(null)}
                   style={{
-                    background: "rgba(15, 23, 42, 0.75)",
-                    border: "1px solid rgba(255, 255, 255, 0.08)",
-                    borderRadius: "12px",
-                    padding: "1.25rem 1.5rem",
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: "8px",
+                    padding: "0.3rem",
+                    color: "#64748b",
+                    cursor: "pointer",
                     display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    gap: "1rem",
                   }}
                 >
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.3rem" }}>
-                      <span
-                        style={{
-                          fontSize: "0.72rem",
-                          fontWeight: 700,
-                          textTransform: "uppercase",
-                          padding: "0.2rem 0.5rem",
-                          borderRadius: "4px",
-                          background: "rgba(32, 178, 164, 0.2)",
-                          color: "#20b2a4",
-                        }}
-                      >
-                        {sess.date} &bull; {sess.start_time} - {sess.end_time}
-                      </span>
-                    </div>
-                    <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#fff", margin: "0.2rem 0" }}>
-                      {sess.subject}
-                    </h3>
-                    <p style={{ color: "#94a3b8", fontSize: "0.85rem", margin: 0 }}>
-                      Assigned Tutor: <strong style={{ color: "#f8fafc" }}>{sess.tutor_name}</strong>
-                    </p>
-                  </div>
+                  <X size={16} />
+                </button>
+              </div>
 
-                  {sess.meeting_link && (
-                    <a
-                      href={sess.meeting_link}
-                      target="_blank"
-                      rel="noopener noreferrer"
+              {credError && (
+                <div
+                  style={{
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    borderRadius: "8px",
+                    padding: "0.65rem 0.85rem",
+                    color: "#b91c1c",
+                    fontSize: "0.82rem",
+                    marginBottom: "1rem",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.45rem",
+                  }}
+                >
+                  <AlertCircle size={15} />
+                  <span>{credError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUpdateChildCredentials} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.35rem" }}>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#334155", margin: 0 }}>
+                      Student Username
+                    </label>
+                    <span
                       style={{
-                        padding: "0.6rem 1.1rem",
-                        background: "rgba(32, 178, 164, 0.15)",
-                        border: "1px solid #20b2a4",
-                        color: "#20b2a4",
-                        borderRadius: "8px",
-                        fontWeight: 700,
-                        fontSize: "0.85rem",
-                        textDecoration: "none",
                         display: "inline-flex",
                         alignItems: "center",
-                        gap: "0.4rem",
+                        gap: "0.25rem",
+                        fontSize: "0.7rem",
+                        fontWeight: 600,
+                        color: "#64748b",
+                        background: "#f1f5f9",
+                        padding: "0.12rem 0.45rem",
+                        borderRadius: "4px",
                       }}
                     >
-                      <Video size={15} />
-                      <span>Join Lesson Room</span>
-                    </a>
-                  )}
+                      <Lock size={11} />
+                      Read-only
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    readOnly
+                    value={credModalChild.username || credUsername || "Not yet assigned"}
+                    style={{
+                      width: "100%",
+                      padding: "0.58rem 0.8rem",
+                      borderRadius: "8px",
+                      border: "1px solid #e2e8f0",
+                      background: "#f8fafc",
+                      color: credModalChild.username || credUsername ? "#334155" : "#94a3b8",
+                      fontSize: "0.85rem",
+                      fontWeight: 600,
+                      cursor: "not-allowed",
+                      outline: "none",
+                      boxSizing: "border-box",
+                    }}
+                  />
                 </div>
-              ))}
+
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
+                    New Password *
+                  </label>
+                  <div style={{ position: "relative" }}>
+                    <input
+                      type={showCredPassword ? "text" : "password"}
+                      required
+                      value={credPassword}
+                      onChange={(e) => setCredPassword(e.target.value)}
+                      placeholder="Enter new password (min 6 characters)"
+                      style={{
+                        width: "100%",
+                        padding: "0.58rem 2.4rem 0.58rem 0.8rem",
+                        borderRadius: "8px",
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        color: "#0f172a",
+                        fontSize: "0.85rem",
+                        outline: "none",
+                        boxSizing: "border-box",
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCredPassword((p) => !p)}
+                      style={{
+                        position: "absolute",
+                        right: "0.65rem",
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        background: "none",
+                        border: "none",
+                        color: "#64748b",
+                        cursor: "pointer",
+                        display: "flex",
+                      }}
+                    >
+                      {showCredPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
+                    Confirm New Password
+                  </label>
+                  <input
+                    type={showCredPassword ? "text" : "password"}
+                    value={credPasswordConfirm}
+                    onChange={(e) => setCredPasswordConfirm(e.target.value)}
+                    placeholder="Re-enter new password"
+                    style={{
+                      width: "100%",
+                      padding: "0.58rem 0.8rem",
+                      borderRadius: "8px",
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      color: "#0f172a",
+                      fontSize: "0.85rem",
+                      outline: "none",
+                      boxSizing: "border-box",
+                    }}
+                  />
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", marginTop: "0.35rem" }}>
+                  <button
+                    type="button"
+                    disabled={savingCredentials}
+                    onClick={() => setCredModalChild(null)}
+                    style={{
+                      padding: "0.52rem 1rem",
+                      borderRadius: "8px",
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      color: "#475569",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      cursor: savingCredentials ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCredentials}
+                    style={{
+                      padding: "0.52rem 1.15rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#0d9488",
+                      color: "#ffffff",
+                      fontSize: "0.82rem",
+                      fontWeight: 700,
+                      cursor: savingCredentials ? "wait" : "pointer",
+                      opacity: savingCredentials ? 0.75 : 1,
+                    }}
+                  >
+                    {savingCredentials ? "Saving..." : "Save Credentials"}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}
 
-        {/* ── Homework & Grades Tab ── */}
-        {activeTab === "homework" && (
-          <div>
-            <div style={{ display: "grid", gap: "1rem" }}>
-              {assignments.map((hw) => (
-                <div
-                  key={hw.id}
-                  style={{
-                    background: "rgba(15, 23, 42, 0.75)",
-                    border: "1px solid rgba(255, 255, 255, 0.08)",
-                    borderRadius: "12px",
-                    padding: "1.25rem 1.5rem",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem" }}>
-                    <div>
-                      <span
-                        style={{
-                          fontSize: "0.72rem",
-                          fontWeight: 700,
-                          textTransform: "uppercase",
-                          padding: "0.2rem 0.5rem",
-                          borderRadius: "4px",
-                          background: "rgba(255, 255, 255, 0.08)",
-                          color: "#cbd5e1",
-                          display: "inline-block",
-                          marginBottom: "0.4rem",
-                        }}
-                      >
-                        {hw.subject} &bull; Due: {hw.due_date}
-                      </span>
-                      <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#fff", margin: "0.2rem 0" }}>
-                        {hw.title}
-                      </h3>
-                      {hw.feedback && (
-                        <p style={{ color: "#94a3b8", fontSize: "0.85rem", marginTop: "0.4rem" }}>
-                          Tutor Feedback: &ldquo;<em>{hw.feedback}</em>&rdquo;
-                        </p>
-                      )}
-                    </div>
-
-                    <div style={{ textAlign: "right" }}>
-                      {hw.grade ? (
-                        <div
-                          style={{
-                            padding: "0.4rem 0.8rem",
-                            borderRadius: "8px",
-                            background: "rgba(16, 185, 129, 0.15)",
-                            border: "1px solid #10b981",
-                            color: "#10b981",
-                            fontWeight: 800,
-                            fontSize: "1rem",
-                          }}
-                        >
-                          Grade: {hw.grade}
-                        </div>
-                      ) : (
-                        <span
-                          style={{
-                            padding: "0.3rem 0.7rem",
-                            borderRadius: "6px",
-                            background: "rgba(234, 179, 8, 0.15)",
-                            color: "#ffd56b",
-                            fontSize: "0.8rem",
-                            fontWeight: 700,
-                          }}
-                        >
-                          Assigned
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+        {/* ── Enroll New Child Modal (POST /api/parent/children) ── */}
+        {isEnrollChildOpen && (
+          <EnrollChildModal
+            onClose={() => setIsEnrollChildOpen(false)}
+            getBackendApiUrl={getBackendApiUrl}
+            getAuthHeaders={getAuthHeaders}
+            onEnrolled={handleChildEnrolled}
+          />
         )}
       </div>
     </div>
