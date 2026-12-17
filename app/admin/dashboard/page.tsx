@@ -54,6 +54,7 @@ import {
   Link2,
 } from "lucide-react";
 import { QUALIFICATIONS_LIST } from "../../constants/qualifications";
+import { API_ENDPOINTS } from "../../constants/endpoints";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import LinkParentModal from "@/components/admin/LinkParentModal";
 import DataWipeTab from "@/components/admin/DataWipeTab";
@@ -819,7 +820,7 @@ export default function AdminDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/user`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.USER}`, {
         headers: getAuthHeaders(),
       });
 
@@ -850,7 +851,7 @@ export default function AdminDashboard() {
     if (approvedTutors.length > 0) return approvedTutors;
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/tutors?per_page=all&status=approved`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS}?per_page=all&status=approved`, {
         headers: getAuthHeaders(),
       });
       if (!res.ok) return [];
@@ -898,7 +899,7 @@ export default function AdminDashboard() {
     setLoadingTimetable(true);
 
     try {
-      const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/timetable`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_TIMETABLE(targetId)}`, {
         headers: getAuthHeaders(),
       });
 
@@ -935,7 +936,7 @@ export default function AdminDashboard() {
       if (tu && tu !== "all") params.append("tutor_id", String(tu));
 
       const qs = params.toString();
-      const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/sessions${qs ? `?${qs}` : ""}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_SESSIONS(targetId)}${qs ? `?${qs}` : ""}`, {
         headers: getAuthHeaders(),
       });
 
@@ -1012,7 +1013,7 @@ export default function AdminDashboard() {
         ],
       };
 
-      const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/timetable`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_TIMETABLE(targetId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -1046,7 +1047,7 @@ export default function AdminDashboard() {
 
     const baseUrl = getBackendApiUrl();
     try {
-      const res = await fetch(`${baseUrl}/api/admin/timetable/${slotId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TIMETABLE_SLOT(slotId)}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
@@ -1075,7 +1076,7 @@ export default function AdminDashboard() {
     setGeneratingSessions(true);
 
     try {
-      const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/generate-sessions`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_GENERATE_SESSIONS(targetId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify({ weeks, generate_weeks: weeks }),
@@ -1123,7 +1124,7 @@ export default function AdminDashboard() {
         notes: editSessionNotes ? editSessionNotes.trim() : undefined,
       };
 
-      const res = await fetch(`${baseUrl}/api/admin/sessions/${editingSession.id}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.SESSION_BY_ID(editingSession.id)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -1164,7 +1165,7 @@ export default function AdminDashboard() {
   const quickUpdateSessionStatus = async (sessionId: number, newStatus: string) => {
     const baseUrl = getBackendApiUrl();
     try {
-      const res = await fetch(`${baseUrl}/api/admin/sessions/${sessionId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.SESSION_BY_ID(sessionId)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({ status: newStatus }),
@@ -1191,7 +1192,7 @@ export default function AdminDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/tutors/stats`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS_STATS}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -1209,7 +1210,7 @@ export default function AdminDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/students/stats`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENTS_STATS}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -1228,7 +1229,7 @@ export default function AdminDashboard() {
     setIsLoadingTutors(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/tutors?per_page=all`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS}?per_page=all`, {
         headers: getAuthHeaders(),
       });
 
@@ -1449,7 +1450,7 @@ export default function AdminDashboard() {
 
     if (token) {
       try {
-        const res = await fetch(`${baseUrl}/api/admin/tutors/${targetId}`, {
+        const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_BY_ID(targetId)}`, {
           headers: getAuthHeaders(),
         });
         if (res.ok) {
@@ -1532,7 +1533,7 @@ export default function AdminDashboard() {
         payload.hourly_rate = Number(editTutorForm.hourly_rate);
       }
 
-      const res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_BY_ID(cleanId)}`, {
         method: "PUT",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -1586,7 +1587,7 @@ export default function AdminDashboard() {
         public_headline: verifyPublicForm.public_headline.trim(),
       };
 
-      const res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}/verify-public`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_VERIFY_PUBLIC(cleanId)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -1617,7 +1618,7 @@ export default function AdminDashboard() {
     setIsLoadingStudents(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/students?per_page=all`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENTS}?per_page=all`, {
         headers: getAuthHeaders(),
       });
 
@@ -1683,7 +1684,7 @@ export default function AdminDashboard() {
         if (status && status !== "all") {
           queryParams.set("status", status);
         }
-        const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/assignments?${queryParams.toString()}`, {
+        const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_ASSIGNMENTS(targetId)}?${queryParams.toString()}`, {
           headers: getAuthHeaders(),
         });
         if (res.ok) {
@@ -1716,7 +1717,7 @@ export default function AdminDashboard() {
         if (typeFilter && typeFilter !== "all") {
           queryParams.set("type", typeFilter);
         }
-        const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/activity?${queryParams.toString()}`, {
+        const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_ACTIVITY(targetId)}?${queryParams.toString()}`, {
           headers: getAuthHeaders(),
         });
         if (res.ok) {
@@ -1776,7 +1777,7 @@ export default function AdminDashboard() {
 
     if (token) {
       try {
-        const res = await fetch(`${baseUrl}/api/admin/students/${targetId}`, {
+        const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_BY_ID(targetId)}`, {
           headers: getAuthHeaders(),
         });
         if (res.ok) {
@@ -1803,7 +1804,7 @@ export default function AdminDashboard() {
       // Fetch lesson reports for this student
       try {
         setStudentReportsLoading(true);
-        const repRes = await fetch(`${baseUrl}/api/admin/students/${targetId}/reports`, {
+        const repRes = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_REPORTS(targetId)}`, {
           headers: getAuthHeaders(),
         });
         if (repRes.ok) {
@@ -1834,7 +1835,7 @@ export default function AdminDashboard() {
       const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
 
       if (token) {
-        const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/status`, {
+        const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_STATUS(targetId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
           body: JSON.stringify({ status: newStatus }),
@@ -1909,7 +1910,7 @@ export default function AdminDashboard() {
       };
 
       // Primary endpoint: POST /api/parents/register (Admin only)
-      let res = await fetch(`${baseUrl}/api/parents/register`, {
+      let res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.PARENTS_REGISTER}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1921,7 +1922,7 @@ export default function AdminDashboard() {
 
       // Fallback to legacy endpoint if 404 or 405
       if (res.status === 404 || res.status === 405) {
-        res = await fetch(`${baseUrl}/api/admin/students/${numericStudentId}/onboard-guardian`, {
+        res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_ONBOARD_GUARDIAN(numericStudentId)}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -2089,7 +2090,7 @@ export default function AdminDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/tutors?per_page=all&status=approved`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS}?per_page=all&status=approved`, {
         headers: getAuthHeaders(),
       });
       if (!res.ok) return;
@@ -2127,7 +2128,7 @@ export default function AdminDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/students/${targetId}/match-tutors`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENT_MATCH_TUTORS(targetId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -2212,7 +2213,7 @@ export default function AdminDashboard() {
     setReportsLoading(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/reports?page=${page}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.REPORTS}?page=${page}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -2246,7 +2247,7 @@ export default function AdminDashboard() {
         params.append("status", status);
       }
 
-      const res = await fetch(`${baseUrl}/api/admin/change-requests?${params.toString()}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.CHANGE_REQUESTS}?${params.toString()}`, {
         headers: getAuthHeaders(),
       });
 
@@ -2286,7 +2287,7 @@ export default function AdminDashboard() {
       if (searchVal.trim()) params.append("search", searchVal.trim());
       if (studentVal.trim()) params.append("student_id", studentVal.trim());
       if (tutorVal.trim()) params.append("tutor_id", tutorVal.trim());
-      const res = await fetch(`${baseUrl}/api/admin/chat/conversations?${params}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.CHAT_CONVERSATIONS}?${params}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -2308,7 +2309,7 @@ export default function AdminDashboard() {
     setAdminConvLoading(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/chat/conversations/${convId}?per_page=50`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.CHAT_CONVERSATION_BY_ID(convId)}?per_page=50`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -2343,7 +2344,7 @@ export default function AdminDashboard() {
       if (roleVal && roleVal !== "all") params.append("role", roleVal);
       if (searchVal.trim()) params.append("search", searchVal.trim());
 
-      const res = await fetch(`${baseUrl}/api/admin/chat/contacts?${params}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.CHAT_CONTACTS}?${params}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -2391,7 +2392,7 @@ export default function AdminDashboard() {
     setStartingChatWithUserId(contact.user_id);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.CONVERSATIONS}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -2455,7 +2456,7 @@ export default function AdminDashboard() {
         headersForFormData.Authorization = authHeaders.Authorization;
       }
 
-      const res = await fetch(`${baseUrl}/api/admin/chat/broadcast`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.CHAT_BROADCAST}`, {
         method: "POST",
         headers: headersForFormData,
         body: formData,
@@ -2526,7 +2527,7 @@ export default function AdminDashboard() {
         headersForFormData.Authorization = authHeaders.Authorization;
       }
 
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, {
         method: "POST",
         headers: headersForFormData,
         body: formData,
@@ -2557,7 +2558,7 @@ export default function AdminDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/change-requests/${reviewingRequest.id}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.CHANGE_REQUEST_BY_ID(reviewingRequest.id)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -2602,7 +2603,7 @@ export default function AdminDashboard() {
     const cleanId = String(tutorId).replace(/^(APP-|TUT-)/, "");
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}/payouts?month=${month}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_PAYOUTS(cleanId)}?month=${month}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -2642,7 +2643,7 @@ export default function AdminDashboard() {
     const cleanId = String(payoutTutor.id).replace(/^(APP-|TUT-)/, "");
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}/rate`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_RATE(cleanId)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({ hourly_rate: rateNum }),
@@ -2694,7 +2695,7 @@ export default function AdminDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/login`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGIN}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2783,7 +2784,7 @@ export default function AdminDashboard() {
 
     if (token) {
       try {
-        await fetch(`${baseUrl}/api/logout`, {
+        await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGOUT}`, {
           method: "POST",
           headers: getAuthHeaders(),
         });
@@ -2815,7 +2816,7 @@ export default function AdminDashboard() {
       if (token) {
         // Try the dedicated onboard endpoint first: POST /api/admin/tutors/{id}/onboard
         // This generates credentials, emails the welcome letter, and marks status approved
-        let onboardRes = await fetch(`${baseUrl}/api/admin/tutors/${targetId}/onboard`, {
+        let onboardRes = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_ONBOARD(targetId)}`, {
           method: "POST",
           headers: getAuthHeaders(),
           body: JSON.stringify({}),
@@ -2823,7 +2824,7 @@ export default function AdminDashboard() {
 
         if (onboardRes.status === 404 || onboardRes.status === 405) {
           // Fallback to PATCH status if onboard endpoint is not available
-          onboardRes = await fetch(`${baseUrl}/api/admin/tutors/${targetId}/status`, {
+          onboardRes = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_STATUS(targetId)}`, {
             method: "PATCH",
             headers: getAuthHeaders(),
             body: JSON.stringify({ status: "approved" }),
@@ -2890,7 +2891,7 @@ export default function AdminDashboard() {
       const targetId = String(id).replace(/^(APP-|TUT-)/, "");
 
       if (token) {
-        const res = await fetch(`${baseUrl}/api/admin/tutors/${targetId}/status`, {
+        const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_STATUS(targetId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
           body: JSON.stringify({ status: "rejected" }),
@@ -2925,7 +2926,7 @@ export default function AdminDashboard() {
       const targetId = String(id).replace(/^(APP-|TUT-)/, "");
 
       if (token) {
-        await fetch(`${baseUrl}/api/admin/tutors/${targetId}/status`, {
+        await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_STATUS(targetId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
           body: JSON.stringify({ status: "rejected" }),
@@ -2992,14 +2993,14 @@ export default function AdminDashboard() {
       };
 
       // Standard admin tutor creation endpoint: POST /api/admin/tutors
-      let res = await fetch(`${baseUrl}/api/admin/tutors`, {
+      let res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
       });
 
       if (res.status === 404 || res.status === 405) {
-        res = await fetch(`${baseUrl}/api/admin/tutors/enroll`, {
+        res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS_ENROLL}`, {
           method: "POST",
           headers: getAuthHeaders(),
           body: JSON.stringify(payload),

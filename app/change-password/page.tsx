@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
+import { getBackendApiUrl } from "@/app/utils/auth";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 export default function ChangePasswordPage() {
   const router = useRouter();
@@ -52,26 +54,13 @@ export default function ChangePasswordPage() {
     }
   }, [router]);
 
-  const getBackendApiUrl = () => {
-    if (process.env.NEXT_PUBLIC_API_URL) {
-      return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
-    }
-    if (typeof window !== "undefined") {
-      const hostname = window.location.hostname;
-      if (hostname === "localhost" || hostname === "127.0.0.1") {
-        return "http://localhost:8000";
-      }
-    }
-    return "https://online-lesson-backend.onrender.com";
-  };
-
   const handleLogout = async () => {
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
     const baseUrl = getBackendApiUrl();
 
     if (token) {
       try {
-        await fetch(`${baseUrl}/api/logout`, {
+        await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGOUT}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -124,7 +113,7 @@ export default function ChangePasswordPage() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/change-password`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.CHANGE_PASSWORD}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

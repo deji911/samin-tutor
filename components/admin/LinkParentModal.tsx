@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { AlertCircle, BookOpen, GraduationCap, Link2, Mail, Phone, ShieldCheck, User, X } from "lucide-react";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 export type LinkParentStudentOption = {
   id: string | number;
@@ -83,7 +84,7 @@ export default function LinkParentModal({
     const baseUrl = getBackendApiUrl();
     const headers = getAuthHeaders();
 
-    fetch(`${baseUrl}/api/admin/chat/contacts?role=parent&per_page=100`, { headers })
+    fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.CHAT_CONTACTS}?role=parent&per_page=100`, { headers })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
@@ -152,7 +153,7 @@ export default function LinkParentModal({
     setIsSubmitting(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/students/link-parent`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.STUDENTS_LINK_PARENT}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),

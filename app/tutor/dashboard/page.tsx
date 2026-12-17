@@ -52,6 +52,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 /* ─── Types based on API responses ────────────────────────── */
 type TutorProfile = {
@@ -589,7 +590,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/sessions/${session.id}/report`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.SESSION_REPORT(session.id)}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -638,7 +639,7 @@ export default function TutorDashboard() {
         status: reportForm.status || "submitted",
       };
 
-      const res = await fetch(`${baseUrl}/api/tutor/sessions/${reportModalSession.id}/report`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.SESSION_REPORT(reportModalSession.id)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -678,7 +679,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/students/${student.id}/reports`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.STUDENT_REPORTS(student.id)}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -703,7 +704,7 @@ export default function TutorDashboard() {
     try {
       const baseUrl = getBackendApiUrl();
       const reportPromises = students.map((st) =>
-        fetch(`${baseUrl}/api/tutor/students/${st.id}/reports`, {
+        fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.STUDENT_REPORTS(st.id)}`, {
           headers: getAuthHeaders(),
         })
           .then((r) => (r.ok ? r.json() : { reports: [] }))
@@ -734,7 +735,7 @@ export default function TutorDashboard() {
     setLoadingChangeRequests(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/change-requests`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.CHANGE_REQUESTS}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -804,7 +805,7 @@ export default function TutorDashboard() {
         }
       }
 
-      const res = await fetch(`${baseUrl}/api/tutor/sessions/${changeRequestModalSession.id}/request-change`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.SESSION_REQUEST_CHANGE(changeRequestModalSession.id)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -841,7 +842,7 @@ export default function TutorDashboard() {
     setLoadingPayoutData(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/payouts?month=${month}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.PAYOUTS}?month=${month}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -865,7 +866,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/dashboard`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.DASHBOARD}`, {
         headers: getAuthHeaders(),
       });
 
@@ -901,7 +902,7 @@ export default function TutorDashboard() {
   const fetchScheduleData = async () => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/schedule`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.SCHEDULE}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -919,7 +920,7 @@ export default function TutorDashboard() {
     setIsLoadingStudents(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/students`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.STUDENTS}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -956,7 +957,7 @@ export default function TutorDashboard() {
         params.append("student_id", sessionStudentId);
       }
 
-      const res = await fetch(`${baseUrl}/api/tutor/sessions?${params.toString()}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.SESSIONS}?${params.toString()}`, {
         headers: getAuthHeaders(),
       });
 
@@ -988,7 +989,7 @@ export default function TutorDashboard() {
         notes: editNotes.trim(),
       };
 
-      const res = await fetch(`${baseUrl}/api/tutor/sessions/${editingSession.id}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.SESSION_BY_ID(editingSession.id)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -1036,7 +1037,7 @@ export default function TutorDashboard() {
   const quickMarkCompleted = async (session: UpcomingSession) => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/sessions/${session.id}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.SESSION_BY_ID(session.id)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({ status: "completed" }),
@@ -1088,7 +1089,7 @@ export default function TutorDashboard() {
       }
 
       const query = params.toString();
-      const url = query ? `${baseUrl}/api/assignments?${query}` : `${baseUrl}/api/assignments`;
+      const url = query ? `${baseUrl}${API_ENDPOINTS.ASSIGNMENTS.LIST}?${query}` : `${baseUrl}${API_ENDPOINTS.ASSIGNMENTS.LIST}`;
       const res = await fetch(url, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
@@ -1135,7 +1136,7 @@ export default function TutorDashboard() {
         formData.append("attachment", assignmentFile);
       }
 
-      const res = await fetch(`${baseUrl}/api/assignments`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ASSIGNMENTS.LIST}`, {
         method: "POST",
         headers: getAuthHeadersNoContentType(),
         body: formData,
@@ -1169,7 +1170,7 @@ export default function TutorDashboard() {
     setIsGrading(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/assignments/${gradeModalAssignment.id}/grade`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ASSIGNMENTS.GRADE(gradeModalAssignment.id)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -1198,7 +1199,7 @@ export default function TutorDashboard() {
     setLoadingConversations(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.CONVERSATIONS}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data)
@@ -1222,7 +1223,7 @@ export default function TutorDashboard() {
     setLoadingChatContacts(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/chat-contacts`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.CHAT_CONTACTS}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data?.contacts)
@@ -1247,7 +1248,7 @@ export default function TutorDashboard() {
     if (!silent) setLoadingMessages(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data)
@@ -1261,7 +1262,7 @@ export default function TutorDashboard() {
                 : [];
         setMessages(list);
         // Mark as read
-        fetch(`${baseUrl}/api/chat/conversations/${convId}/read`, {
+        fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MARK_READ(convId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
         }).then(() => fetchChatUnreadCount()).catch(() => { });
@@ -1277,7 +1278,7 @@ export default function TutorDashboard() {
   const fetchChatUnreadCount = async () => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/unread-count`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.UNREAD_COUNT}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         setChatUnreadCount(Number(data?.unread_count ?? data?.count ?? 0));
@@ -1302,7 +1303,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages/${messageId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_BY_ID(activeConversation.id, messageId)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({ body: newText }),
@@ -1346,7 +1347,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages/${messageId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_BY_ID(activeConversation.id, messageId)}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
@@ -1411,7 +1412,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages/${messageId}/react`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_REACT(activeConversation.id, messageId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify({ emoji }),
@@ -1432,7 +1433,7 @@ export default function TutorDashboard() {
     if (!activeConversation) return;
     try {
       const baseUrl = getBackendApiUrl();
-      await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/typing`, {
+      await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.TYPING(activeConversation.id)}`, {
         method: "POST",
         headers: getAuthHeaders(),
       });
@@ -1442,7 +1443,7 @@ export default function TutorDashboard() {
   const pollTypingUsers = async (convId: number) => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/typing`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.TYPING(convId)}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -1469,7 +1470,7 @@ export default function TutorDashboard() {
         formData.append("attachment", messageFile);
       }
 
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(activeConversation.id)}`, {
         method: "POST",
         headers: getAuthHeadersNoContentType(),
         body: formData,
@@ -1547,7 +1548,7 @@ export default function TutorDashboard() {
         bodyPayload.recipient_role = "admin";
       }
 
-      const res = await fetch(`${baseUrl}/api/chat/conversations`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.CONVERSATIONS}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(bodyPayload),
@@ -1606,7 +1607,7 @@ export default function TutorDashboard() {
         Accept: "application/json",
       };
 
-      const res = await fetch(`${baseUrl}/api/tutor/profile-photo`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.PROFILE_PHOTO}`, {
         method: "POST",
         headers,
         body: formData,
@@ -1652,7 +1653,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutor/profile-photo`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.PROFILE_PHOTO}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
@@ -1698,7 +1699,7 @@ export default function TutorDashboard() {
     setCpLoading(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/change-password`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.CHANGE_PASSWORD}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify({ current_password: cpCurrentPassword, password: cpNewPassword, password_confirmation: cpConfirmPassword }),
@@ -1737,7 +1738,7 @@ export default function TutorDashboard() {
     setAttendanceLoadingId(sessionId);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/sessions/${sessionId}/join`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.SESSIONS.JOIN(sessionId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
       });
@@ -1766,7 +1767,7 @@ export default function TutorDashboard() {
     setAttendanceLoadingId(sessionId);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/sessions/${sessionId}/leave`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.SESSIONS.LEAVE(sessionId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
       });
@@ -1853,7 +1854,7 @@ export default function TutorDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/login`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGIN}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
@@ -1906,7 +1907,7 @@ export default function TutorDashboard() {
 
     if (token) {
       try {
-        await fetch(`${baseUrl}/api/logout`, {
+        await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGOUT}`, {
           method: "POST",
           headers: getAuthHeaders(),
         });

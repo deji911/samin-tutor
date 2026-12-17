@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AlertCircle, Check, Plus, UserPlus, X } from "lucide-react";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 const AVAILABLE_SUBJECTS = [
   "Mathematics",
@@ -134,7 +135,7 @@ export default function EnrollChildModal({
     setIsSubmitting(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/parent/children`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.PARENT.CHILDREN}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),

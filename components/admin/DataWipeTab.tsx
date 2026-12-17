@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AlertCircle, CheckCircle2, Key, Mail, ShieldCheck, Trash2 } from "lucide-react";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 type DataWipeTabProps = {
   currentUserEmail?: string | null;
@@ -43,7 +44,7 @@ export default function DataWipeTab({
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/data-wipe/request-code`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.DATA_WIPE_REQUEST_CODE}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -92,7 +93,7 @@ export default function DataWipeTab({
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/data-wipe`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.DATA_WIPE}`, {
         method: "DELETE",
         headers: {
           "Content-Type": "application/json",

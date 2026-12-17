@@ -11,25 +11,14 @@ import {
   ArrowLeft,
   Send,
 } from "lucide-react";
+import { getBackendApiUrl } from "@/app/utils/auth";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  const getBackendApiUrl = () => {
-    if (process.env.NEXT_PUBLIC_API_URL) {
-      return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
-    }
-    if (typeof window !== "undefined") {
-      const hostname = window.location.hostname;
-      if (hostname === "localhost" || hostname === "127.0.0.1") {
-        return "http://localhost:8000";
-      }
-    }
-    return "https://online-lesson-backend.onrender.com";
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,7 +37,7 @@ export default function ForgotPasswordPage() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/forgot-password`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.FORGOT_PASSWORD}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

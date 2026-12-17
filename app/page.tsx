@@ -37,6 +37,7 @@ import {
   Check,
 } from "lucide-react";
 import { QUALIFICATIONS_LIST } from "./constants/qualifications";
+import { API_ENDPOINTS } from "./constants/endpoints";
 
 // ─── Data ──────────────────────────────────────────────────────────────────
 
@@ -374,9 +375,9 @@ export default function Home() {
       const baseUrl = getBackendApiUrl();
       const params = new URLSearchParams();
 
-      let endpoint = `${baseUrl}/api/public/tutors`;
+      let endpoint = `${baseUrl}${API_ENDPOINTS.PUBLIC.TUTORS}`;
       if (isSearching) {
-        endpoint = `${baseUrl}/api/public/tutors/search`;
+        endpoint = `${baseUrl}${API_ENDPOINTS.PUBLIC.TUTORS_SEARCH}`;
         params.append("per_page", "12");
         params.append("page", String(page));
         if (keyword) params.append("keyword", keyword);
@@ -466,7 +467,7 @@ export default function Home() {
     try {
       const baseUrl = getBackendApiUrl();
       const cleanId = String(tutor.id).replace(/^(APP-|TUT-)/, "");
-      const res = await fetch(`${baseUrl}/api/public/tutors/${cleanId}`);
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.PUBLIC.TUTOR_BY_ID(cleanId)}`);
       if (res.ok) {
         const data = await res.json();
         if (data?.tutor) {
@@ -497,7 +498,7 @@ export default function Home() {
     setIsLoadingApplicants(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/admin/tutors?per_page=all`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS}?per_page=all`, {
         cache: "no-store",
         headers: {
           "Cache-Control": "no-cache",
@@ -575,7 +576,7 @@ export default function Home() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/login`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGIN}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -679,7 +680,7 @@ export default function Home() {
 
     if (token) {
       try {
-        await fetch(`${baseUrl}/api/logout`, {
+        await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGOUT}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -740,7 +741,7 @@ export default function Home() {
       if (token) {
         if (selectedApplicantId) {
           const cleanId = String(selectedApplicantId).replace(/^(APP-|TUT-)/, "");
-          let res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}/onboard`, {
+          let res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_ONBOARD(cleanId)}`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -750,7 +751,7 @@ export default function Home() {
             body: JSON.stringify({}),
           });
           if (res.status === 404 || res.status === 405) {
-            res = await fetch(`${baseUrl}/api/admin/tutors/${cleanId}/status`, {
+            res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTOR_STATUS(cleanId)}`, {
               method: "PATCH",
               headers: {
                 "Content-Type": "application/json",
@@ -766,7 +767,7 @@ export default function Home() {
           }
         } else {
           const numericRate = Number(String(tutorForm.rate).replace(/[^0-9.]/g, "")) || undefined;
-          let res = await fetch(`${baseUrl}/api/admin/tutors`, {
+          let res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS}`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -785,7 +786,7 @@ export default function Home() {
             }),
           });
           if (res.status === 404 || res.status === 405) {
-            res = await fetch(`${baseUrl}/api/admin/tutors/enroll`, {
+            res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.TUTORS_ENROLL}`, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -875,7 +876,7 @@ export default function Home() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutors/register`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.TUTORS_REGISTER}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1015,7 +1016,7 @@ export default function Home() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/students/register`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.STUDENTS_REGISTER}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

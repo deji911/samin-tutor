@@ -41,6 +41,7 @@ import {
   Edit3,
 } from "lucide-react";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 /* ─── Types matching StudentPortalController responses ─────── */
 type StudentProfile = {
@@ -482,7 +483,7 @@ export default function StudentPortalDashboard() {
   const fetchDashboard = async () => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/student/dashboard`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.DASHBOARD}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -517,7 +518,7 @@ export default function StudentPortalDashboard() {
   const fetchTimetable = async () => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/student/timetable`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.TIMETABLE}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -534,7 +535,7 @@ export default function StudentPortalDashboard() {
   const fetchTutors = async () => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/student/tutors`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.TUTORS}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -551,7 +552,7 @@ export default function StudentPortalDashboard() {
     setSessionsLoading(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/student/sessions?page=${page}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.SESSIONS}?page=${page}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -577,7 +578,7 @@ export default function StudentPortalDashboard() {
     setReportsLoading(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/student/reports?page=${page}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.REPORTS}?page=${page}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -600,7 +601,7 @@ export default function StudentPortalDashboard() {
     setProgressLoading(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/student/progress`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.PROGRESS}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -621,8 +622,8 @@ export default function StudentPortalDashboard() {
       const baseUrl = getBackendApiUrl();
       const currentStatus = status !== undefined ? status : assignmentFilter;
       const url = currentStatus && currentStatus !== "all"
-        ? `${baseUrl}/api/assignments?status=${encodeURIComponent(currentStatus)}`
-        : `${baseUrl}/api/assignments`;
+        ? `${baseUrl}${API_ENDPOINTS.ASSIGNMENTS.LIST}?status=${encodeURIComponent(currentStatus)}`
+        : `${baseUrl}${API_ENDPOINTS.ASSIGNMENTS.LIST}`;
       const res = await fetch(url, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
@@ -665,7 +666,7 @@ export default function StudentPortalDashboard() {
         formData.append("attachment", submitFile);
       }
 
-      const res = await fetch(`${baseUrl}/api/assignments/${submitModalAssignment.id}/submit`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ASSIGNMENTS.SUBMIT(submitModalAssignment.id)}`, {
         method: "POST",
         headers: getAuthHeadersNoContentType(),
         body: formData,
@@ -692,7 +693,7 @@ export default function StudentPortalDashboard() {
     setLoadingConversations(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.CONVERSATIONS}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data)
@@ -716,7 +717,7 @@ export default function StudentPortalDashboard() {
     setLoadingChatContacts(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/student/chat-contacts`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.CHAT_CONTACTS}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data?.contacts)
@@ -747,7 +748,7 @@ export default function StudentPortalDashboard() {
     if (!silent) setLoadingMessages(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data)
@@ -760,7 +761,7 @@ export default function StudentPortalDashboard() {
                 ? data.data
                 : [];
         setMessages(list);
-        fetch(`${baseUrl}/api/chat/conversations/${convId}/read`, {
+        fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MARK_READ(convId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
         }).then(() => fetchChatUnreadCount()).catch(() => { });
@@ -775,7 +776,7 @@ export default function StudentPortalDashboard() {
   const fetchChatUnreadCount = async () => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/unread-count`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.UNREAD_COUNT}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         setChatUnreadCount(Number(data?.unread_count ?? data?.count ?? 0));
@@ -800,7 +801,7 @@ export default function StudentPortalDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages/${messageId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_BY_ID(activeConversation.id, messageId)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({ body: newText }),
@@ -844,7 +845,7 @@ export default function StudentPortalDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages/${messageId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_BY_ID(activeConversation.id, messageId)}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
@@ -909,7 +910,7 @@ export default function StudentPortalDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages/${messageId}/react`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_REACT(activeConversation.id, messageId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify({ emoji }),
@@ -982,7 +983,7 @@ export default function StudentPortalDashboard() {
         bodyPayload.recipient_role = "admin";
       }
 
-      const res = await fetch(`${baseUrl}/api/chat/conversations`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.CONVERSATIONS}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(bodyPayload),
@@ -1012,7 +1013,7 @@ export default function StudentPortalDashboard() {
     if (!activeConversation) return;
     try {
       const baseUrl = getBackendApiUrl();
-      await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/typing`, {
+      await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.TYPING(activeConversation.id)}`, {
         method: "POST",
         headers: getAuthHeaders(),
       });
@@ -1035,7 +1036,7 @@ export default function StudentPortalDashboard() {
         formData.append("attachment", messageFile);
       }
 
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${activeConversation.id}/messages`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(activeConversation.id)}`, {
         method: "POST",
         headers: getAuthHeadersNoContentType(),
         body: formData,
@@ -1075,7 +1076,7 @@ export default function StudentPortalDashboard() {
     setAttendanceLoadingId(sessionId);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/sessions/${sessionId}/join`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.SESSIONS.JOIN(sessionId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
       });
@@ -1104,7 +1105,7 @@ export default function StudentPortalDashboard() {
     setAttendanceLoadingId(sessionId);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/sessions/${sessionId}/leave`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.SESSIONS.LEAVE(sessionId)}`, {
         method: "POST",
         headers: getAuthHeaders(),
       });
@@ -1183,7 +1184,7 @@ export default function StudentPortalDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/auth/login`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.AUTH_LOGIN}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
@@ -1222,7 +1223,7 @@ export default function StudentPortalDashboard() {
 
     if (token) {
       try {
-        await fetch(`${baseUrl}/api/logout`, {
+        await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGOUT}`, {
           method: "POST",
           headers: getAuthHeaders(),
         });
@@ -1409,6 +1410,7 @@ export default function StudentPortalDashboard() {
                 setActiveTab(tab);
                 setSidebarOpen(false);
                 if (tab === "homework") fetchAssignments();
+                if (tab === "progress") fetchProgress();
                 if (tab === "chat") {
                   fetchConversations();
                   fetchChatContacts();
@@ -2314,16 +2316,39 @@ export default function StudentPortalDashboard() {
           {/* ══════════════ 6. ACADEMIC PROGRESS TAB ══════════════ */}
           {activeTab === "progress" && (
             <div className="page-enter" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-              <div>
-                <h2 style={{ fontSize: "1.15rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                  Academic Progress &amp; Subject Mastery
-                </h2>
-                <p style={{ fontSize: "0.78rem", color: "#64748b", margin: "0.15rem 0 0" }}>
-                  Detailed breakdown of lessons completed, average engagement rating, and topics mastered
-                </p>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+                <div>
+                  <h2 style={{ fontSize: "1.15rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Academic Progress &amp; Subject Mastery
+                  </h2>
+                  <p style={{ fontSize: "0.78rem", color: "#64748b", margin: "0.15rem 0 0" }}>
+                    Detailed breakdown of completed lessons, engagement ratings, mastered topics, and recent reports
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchProgress()}
+                  disabled={progressLoading}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
+                    padding: "0.42rem 0.78rem",
+                    borderRadius: "8px",
+                    border: "1px solid #cbd5e1",
+                    background: "#ffffff",
+                    color: "#334155",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    cursor: progressLoading ? "wait" : "pointer",
+                  }}
+                >
+                  <RefreshCw size={13} className={progressLoading ? "spin" : ""} />
+                  <span>{progressLoading ? "Refreshing..." : "Refresh Progress"}</span>
+                </button>
               </div>
 
-              {progressLoading ? (
+              {progressLoading && !progressData ? (
                 <div style={{ padding: "3rem", textAlign: "center", color: "#64748b" }}>
                   <RefreshCw size={24} className="spin" style={{ margin: "0 auto 0.5rem" }} />
                   <span style={{ fontSize: "0.82rem" }}>Loading progress data…</span>
@@ -2333,59 +2358,233 @@ export default function StudentPortalDashboard() {
                   {/* Summary Bar */}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
                     <div className="dash-card" style={{ padding: "1.2rem", borderLeft: "4px solid #20b2a4" }}>
-                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Total Completed Lessons</div>
+                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
+                        Total Completed Lessons
+                      </div>
                       <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "#0f172a", marginTop: "0.2rem" }}>
-                        {progressData.summary?.total_completed_lessons || 12}
+                        {progressData.summary?.total_completed_lessons ?? 0}
                       </div>
                     </div>
                     <div className="dash-card" style={{ padding: "1.2rem", borderLeft: "4px solid #0284c7" }}>
-                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Reports Filed by Tutors</div>
+                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
+                        Reports Filed by Tutors
+                      </div>
                       <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "#0f172a", marginTop: "0.2rem" }}>
-                        {progressData.summary?.total_reports || 10}
+                        {progressData.summary?.total_reports ?? 0}
                       </div>
                     </div>
                     <div className="dash-card" style={{ padding: "1.2rem", borderLeft: "4px solid #f59e0b" }}>
-                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Average Engagement</div>
+                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
+                        Average Engagement
+                      </div>
                       <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "#0f172a", marginTop: "0.2rem" }}>
-                        {progressData.summary?.average_engagement_rating || 4.8} <span style={{ fontSize: "1rem", color: "#f59e0b" }}>★</span>
+                        {typeof progressData.summary?.average_engagement_rating === "number"
+                          ? progressData.summary.average_engagement_rating.toFixed(1)
+                          : "0.0"}{" "}
+                        <span style={{ fontSize: "1rem", color: "#f59e0b" }}>★</span>
                       </div>
                     </div>
                   </div>
 
                   {/* Subject Breakdown Cards */}
                   <div className="dash-card" style={{ padding: "1.5rem" }}>
-                    <h3 style={{ fontSize: "1rem", fontWeight: 800, color: "#0f172a", marginBottom: "1rem" }}>
-                      Subject Breakdown &amp; Recent Topics
+                    <h3 style={{ fontSize: "1rem", fontWeight: 800, color: "#0f172a", margin: "0 0 1rem" }}>
+                      Subject Breakdown &amp; Latest Topics
                     </h3>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1.2rem" }}>
-                      {progressData.subject_breakdown?.map((sb, idx) => (
-                        <div key={idx} style={{ background: "#f8fafc", borderRadius: "10px", padding: "1.1rem", border: "1px solid #e2e8f0" }}>
-                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.5rem" }}>
-                            <span style={{ fontWeight: 800, fontSize: "1rem", color: "#0f172a" }}>{sb.subject}</span>
-                            <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#0d9488", background: "#f0fdf9", padding: "0.2rem 0.5rem", borderRadius: "6px" }}>
-                              {sb.total_lessons} Lessons
-                            </span>
-                          </div>
+                    {Array.isArray(progressData.subject_breakdown) && progressData.subject_breakdown.length > 0 ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "1.1rem" }}>
+                        {progressData.subject_breakdown.map((sb, idx) => {
+                          const clampedEngagement = Math.min(5, Math.max(0, Number(sb.average_engagement) || 0));
+                          return (
+                            <div
+                              key={`${sb.subject}-${idx}`}
+                              style={{
+                                background: "#f8fafc",
+                                borderRadius: "10px",
+                                padding: "1.1rem",
+                                border: "1px solid #e2e8f0",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.55rem" }}>
+                                <span style={{ fontWeight: 800, fontSize: "0.98rem", color: "#0f172a" }}>{sb.subject}</span>
+                                <span
+                                  style={{
+                                    fontSize: "0.74rem",
+                                    fontWeight: 700,
+                                    color: "#0d9488",
+                                    background: "#f0fdfa",
+                                    border: "1px solid #99f6e4",
+                                    padding: "0.18rem 0.52rem",
+                                    borderRadius: "6px",
+                                  }}
+                                >
+                                  {sb.total_lessons} {sb.total_lessons === 1 ? "Lesson" : "Lessons"}
+                                </span>
+                              </div>
 
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
-                            <div style={{ flex: 1, background: "#e2e8f0", borderRadius: "6px", height: "8px", overflow: "hidden" }}>
-                              <div style={{ width: `${(sb.average_engagement / 5) * 100}%`, background: "linear-gradient(90deg,#20b2a4,#0d9488)", height: "100%" }} />
+                              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.8rem" }}>
+                                <div style={{ flex: 1, background: "#e2e8f0", borderRadius: "6px", height: "8px", overflow: "hidden" }}>
+                                  <div
+                                    style={{
+                                      width: `${(clampedEngagement / 5) * 100}%`,
+                                      background: "linear-gradient(90deg,#20b2a4,#0d9488)",
+                                      height: "100%",
+                                    }}
+                                  />
+                                </div>
+                                <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#d97706" }}>
+                                  ★ {clampedEngagement.toFixed(1)}
+                                </span>
+                              </div>
+
+                              <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: "0.35rem" }}>
+                                Latest Topics Covered:
+                              </div>
+                              {Array.isArray(sb.latest_topics) && sb.latest_topics.length > 0 ? (
+                                <ul style={{ margin: 0, paddingLeft: "1.1rem", fontSize: "0.8rem", color: "#334155", lineHeight: 1.6 }}>
+                                  {sb.latest_topics.map((tp, tidx) => (
+                                    <li key={tidx}>{tp}</li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <div style={{ fontSize: "0.78rem", color: "#94a3b8" }}>No topics recorded yet.</div>
+                              )}
                             </div>
-                            <span style={{ fontSize: "0.75rem", fontWeight: 800, color: "#f59e0b" }}>★ {sb.average_engagement}</span>
-                          </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div style={{ padding: "1.5rem", textAlign: "center", color: "#64748b", fontSize: "0.84rem", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
+                        Subject breakdown will appear once you complete your first reported lesson.
+                      </div>
+                    )}
+                  </div>
 
-                          <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: "0.4rem" }}>
-                            Latest Topics Covered:
-                          </div>
-                          <ul style={{ margin: 0, paddingLeft: "1.1rem", fontSize: "0.78rem", color: "#334155", lineHeight: 1.6 }}>
-                            {sb.latest_topics?.map((tp, tidx) => (
-                              <li key={tidx}>{tp}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
+                  {/* Recent Progress Reports */}
+                  <div className="dash-card" style={{ padding: "1.5rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1rem", flexWrap: "wrap", gap: "0.5rem" }}>
+                      <h3 style={{ fontSize: "1rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                        Recent Lesson Reports
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("reports");
+                          fetchReports(1);
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: "#0d9488",
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.2rem",
+                        }}
+                      >
+                        <span>View All Reports</span>
+                        <ChevronRight size={14} />
+                      </button>
                     </div>
+
+                    {Array.isArray(progressData.recent_reports) && progressData.recent_reports.length > 0 ? (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                        {progressData.recent_reports.map((rep) => {
+                          const startTime = rep.session?.start_time ? rep.session.start_time.slice(0, 5) : null;
+                          const endTime = rep.session?.end_time ? rep.session.end_time.slice(0, 5) : null;
+                          const stars = Math.min(5, Math.max(0, Number(rep.student_engagement) || 0));
+
+                          return (
+                            <div
+                              key={rep.id}
+                              style={{
+                                background: "#f8fafc",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: "10px",
+                                padding: "1rem 1.15rem",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "0.45rem",
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                                <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.45rem" }}>
+                                  <span style={{ fontWeight: 800, fontSize: "0.92rem", color: "#0f172a" }}>
+                                    {rep.subject}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: "0.72rem",
+                                      fontWeight: 600,
+                                      color: "#0f766e",
+                                      background: "#f0fdfa",
+                                      border: "1px solid #99f6e4",
+                                      padding: "0.12rem 0.48rem",
+                                      borderRadius: "5px",
+                                    }}
+                                  >
+                                    {rep.date}
+                                    {startTime && endTime ? ` • ${startTime}–${endTime}` : ""}
+                                  </span>
+                                  {rep.status && (
+                                    <span
+                                      style={{
+                                        fontSize: "0.68rem",
+                                        fontWeight: 700,
+                                        textTransform: "capitalize",
+                                        padding: "0.12rem 0.45rem",
+                                        borderRadius: "5px",
+                                        background: "#ecfdf5",
+                                        color: "#047857",
+                                        border: "1px solid #a7f3d0",
+                                      }}
+                                    >
+                                      {rep.status}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "0.76rem", fontWeight: 700, color: "#d97706" }}>
+                                  <span>{"★".repeat(stars)}</span>
+                                  <span style={{ color: "#475569" }}>({stars}/5)</span>
+                                </div>
+                              </div>
+
+                              <div style={{ fontSize: "0.84rem", color: "#1e293b", fontWeight: 600 }}>
+                                Topics Covered: <span style={{ fontWeight: 500 }}>{rep.topics_covered}</span>
+                              </div>
+
+                              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", fontSize: "0.78rem", color: "#64748b" }}>
+                                <span>
+                                  Tutor: <strong style={{ color: "#334155" }}>{rep.tutor?.name || "Assigned Tutor"}</strong>
+                                </span>
+                                {rep.homework_assigned && (
+                                  <span
+                                    style={{
+                                      color: "#0369a1",
+                                      background: "#f0f9ff",
+                                      border: "1px solid #bae6fd",
+                                      padding: "0.2rem 0.55rem",
+                                      borderRadius: "6px",
+                                      fontSize: "0.75rem",
+                                    }}
+                                  >
+                                    Homework: {rep.homework_assigned}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div style={{ padding: "1.5rem", textAlign: "center", color: "#64748b", fontSize: "0.84rem", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
+                        No recent reports recorded yet.
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (

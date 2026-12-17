@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { getBackendApiUrl } from "../utils/auth";
 import { QUALIFICATIONS_LIST } from "../constants/qualifications";
+import { API_ENDPOINTS } from "../constants/endpoints";
 
 const AVAILABLE_SUBJECTS = [
   "Mathematics",
@@ -128,7 +129,7 @@ export default function RegisterPage() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/students/register`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.STUDENTS_REGISTER}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -204,7 +205,7 @@ export default function RegisterPage() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/tutors/register`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.TUTORS_REGISTER}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

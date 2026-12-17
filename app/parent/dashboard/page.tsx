@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -34,6 +34,7 @@ import {
   Ban,
 } from "lucide-react";
 import { getBackendApiUrl, clearAuthSession } from "../../utils/auth";
+import { API_ENDPOINTS } from "../../constants/endpoints";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import EnrollChildModal, { EnrolledChildResponse } from "@/components/parent/EnrollChildModal";
 
@@ -215,7 +216,7 @@ type ChatConversation = {
 };
 
 type ChatContact = {
-  user_id: number;
+  user_id: number | string;
   name: string;
   subject?: string;
   role?: string;
@@ -223,6 +224,44 @@ type ChatContact = {
   conversation_id?: number | null;
   profile_photo_url?: string | null;
   photo?: string | null;
+};
+
+type ParentUser = {
+  id?: number;
+  name?: string;
+  email?: string;
+  role?: string;
+};
+
+type RawChildApi = {
+  id?: number;
+  student_name?: string;
+  name?: string;
+  username?: string | null;
+  student_username?: string | null;
+  user?: { username?: string | null } | null;
+  email?: string | null;
+  phone?: string | null;
+  level?: string;
+  subjects?: string[];
+  status?: string;
+  is_onboarded?: boolean;
+  onboarded_at?: string | null;
+  relationship?: string | null;
+  assigned_tutors_count?: number;
+  completed_lessons_count?: number;
+  upcoming_lessons_count?: number;
+};
+
+type RawChatContact = ChatContact & {
+  id?: number | string;
+  tutor_profile?: { profile_photo_url?: string | null } | null;
+};
+
+type ChatReactionInput = {
+  emoji: string;
+  count?: number;
+  users?: { id: number; name: string }[];
 };
 
 const isChildCancelled = (child?: ChildWard | null) => {
@@ -251,7 +290,7 @@ const getStatusBadgeStyle = (status: string): React.CSSProperties => {
 export default function ParentDashboard() {
   const router = useRouter();
 
-  const [parentUser, setParentUser] = useState<any | null>(null);
+  const [parentUser, setParentUser] = useState<ParentUser | null>(null);
   const [activeTab, setActiveTab] = useState<
     "overview" | "children" | "reports" | "homework" | "attendance" | "messages"
   >("overview");
@@ -265,7 +304,8 @@ export default function ParentDashboard() {
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [chatContacts, setChatContacts] = useState<ChatContact[]>([]);
   const [loadingChatContacts, setLoadingChatContacts] = useState(false);
-  const [adminSupportContact, setAdminSupportContact] = useState<any | null>(null);
+  const [adminSupportContact, setAdminSupportContact] = useState<ChatContact | null>(null);
+  const tempMsgIdRef = useRef(-1);
   const [activeConversation, setActiveConversation] = useState<ChatConversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -333,30 +373,6 @@ export default function ParentDashboard() {
   // Enroll new child modal state (POST /api/parent/children)
   const [isEnrollChildOpen, setIsEnrollChildOpen] = useState(false);
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const mustChange = localStorage.getItem("samin_must_change_password");
-      if (mustChange === "true") {
-        window.location.href = "/change-password";
-        return;
-      }
-
-      const token = localStorage.getItem("samin_auth_token");
-      const userStr = localStorage.getItem("samin_user");
-
-      if (userStr) {
-        try {
-          setParentUser(JSON.parse(userStr));
-        } catch {}
-      }
-
-      fetchParentPortalData(token);
-      if (token) {
-        fetchUnreadCount();
-      }
-    }
-  }, []);
-
   const fetchParentPortalData = async (token: string | null, isManualRefresh = false) => {
     if (isManualRefresh) {
       setRefreshing(true);
@@ -378,12 +394,18 @@ export default function ParentDashboard() {
       };
 
       const [dashboardRes, childrenRes] = await Promise.all([
-        fetch(`${baseUrl}/api/parent/dashboard`, { headers }),
-        fetch(`${baseUrl}/api/parent/children`, { headers }),
+        fetch(`${baseUrl}${API_ENDPOINTS.PARENT.DASHBOARD}`, { headers }),
+        fetch(`${baseUrl}${API_ENDPOINTS.PARENT.CHILDREN}`, { headers }),
       ]);
 
-      let dashboardData: any = null;
-      let childrenData: any = null;
+      let dashboardData: {
+        stats?: Partial<ParentStats>;
+        children?: RawChildApi[];
+        upcoming_sessions?: UpcomingSession[];
+        recent_reports?: LessonReport[];
+        message?: string;
+      } | null = null;
+      let childrenData: { children?: RawChildApi[]; data?: RawChildApi[] } | null = null;
 
       if (dashboardRes.ok) {
         dashboardData = await dashboardRes.json();
@@ -409,14 +431,14 @@ export default function ParentDashboard() {
 
       const mergedMap = new Map<number, ChildWard>();
 
-      const dashboardChildren: any[] = Array.isArray(dashboardData?.children)
+      const dashboardChildren: RawChildApi[] = Array.isArray(dashboardData?.children)
         ? dashboardData.children
         : [];
-      const endpointChildren: any[] = Array.isArray(childrenData?.children)
+      const endpointChildren: RawChildApi[] = Array.isArray(childrenData?.children)
         ? childrenData.children
         : Array.isArray(childrenData?.data)
-        ? childrenData.data
-        : [];
+          ? childrenData.data
+          : [];
 
       dashboardChildren.forEach((raw) => {
         if (!raw || typeof raw.id !== "number") return;
@@ -434,8 +456,8 @@ export default function ParentDashboard() {
             typeof raw.is_onboarded === "boolean"
               ? raw.is_onboarded
               : raw.onboarded_at
-              ? true
-              : undefined,
+                ? true
+                : undefined,
           onboarded_at: raw.onboarded_at ?? null,
           relationship: raw.relationship ?? null,
           assigned_tutors_count:
@@ -471,8 +493,8 @@ export default function ParentDashboard() {
             typeof raw.is_onboarded === "boolean"
               ? raw.is_onboarded
               : raw.onboarded_at
-              ? true
-              : existing?.is_onboarded,
+                ? true
+                : existing?.is_onboarded,
           onboarded_at: raw.onboarded_at ?? existing?.onboarded_at ?? null,
           relationship: raw.relationship ?? existing?.relationship ?? null,
           assigned_tutors_count:
@@ -498,12 +520,12 @@ export default function ParentDashboard() {
         return mergedChildren.some((c) => c.id === prev) ? prev : "all";
       });
 
-      const rawSessions: any[] = Array.isArray(dashboardData?.upcoming_sessions)
+      const rawSessions: UpcomingSession[] = Array.isArray(dashboardData?.upcoming_sessions)
         ? dashboardData.upcoming_sessions
         : [];
       setSessions(rawSessions);
 
-      const rawReports: any[] = Array.isArray(dashboardData?.recent_reports)
+      const rawReports: LessonReport[] = Array.isArray(dashboardData?.recent_reports)
         ? dashboardData.recent_reports
         : [];
       setRecentReports(rawReports);
@@ -573,7 +595,7 @@ export default function ParentDashboard() {
       const responses = await Promise.all(
         targetIds.map(async (cid) => {
           const query = childFilter === "all" ? `per_page=20` : `per_page=20&page=${page}`;
-          const res = await fetch(`${baseUrl}/api/parent/children/${cid}/reports?${query}`, {
+          const res = await fetch(`${baseUrl}${API_ENDPOINTS.PARENT.CHILD_REPORTS(cid)}?${query}`, {
             headers,
           });
           if (!res.ok) return null;
@@ -593,11 +615,11 @@ export default function ParentDashboard() {
           childList.find((c) => c.id === cid)?.student_name ||
           "Student";
         const paginator = data?.reports;
-        const list: any[] = Array.isArray(paginator?.data)
+        const list: LessonReport[] = Array.isArray(paginator?.data)
           ? paginator.data
           : Array.isArray(paginator)
-          ? paginator
-          : [];
+            ? paginator
+            : [];
 
         totalCount += typeof paginator?.total === "number" ? paginator.total : list.length;
 
@@ -656,7 +678,7 @@ export default function ParentDashboard() {
       const responses = await Promise.all(
         targetIds.map(async (cid) => {
           const res = await fetch(
-            `${baseUrl}/api/parent/children/${cid}/assignments${statusQuery}`,
+            `${baseUrl}${API_ENDPOINTS.PARENT.CHILD_ASSIGNMENTS(cid)}${statusQuery}`,
             { headers }
           );
           if (!res.ok) return null;
@@ -675,11 +697,11 @@ export default function ParentDashboard() {
           childList.find((c) => c.id === cid)?.student_name ||
           "Student";
         const paginator = data?.assignments;
-        const list: any[] = Array.isArray(paginator?.data)
+        const list: ChildAssignment[] = Array.isArray(paginator?.data)
           ? paginator.data
           : Array.isArray(paginator)
-          ? paginator
-          : [];
+            ? paginator
+            : [];
 
         totalCount += typeof paginator?.total === "number" ? paginator.total : list.length;
 
@@ -722,7 +744,7 @@ export default function ParentDashboard() {
 
       const responses = await Promise.all(
         targetIds.map(async (cid) => {
-          const res = await fetch(`${baseUrl}/api/parent/children/${cid}/attendance`, { headers });
+          const res = await fetch(`${baseUrl}${API_ENDPOINTS.PARENT.CHILD_ATTENDANCE(cid)}`, { headers });
           if (!res.ok) return null;
           return { cid, data: await res.json() };
         })
@@ -739,11 +761,11 @@ export default function ParentDashboard() {
           childList.find((c) => c.id === cid)?.student_name ||
           "Student";
         const paginator = data?.attendances;
-        const list: any[] = Array.isArray(paginator?.data)
+        const list: AttendanceLog[] = Array.isArray(paginator?.data)
           ? paginator.data
           : Array.isArray(paginator)
-          ? paginator
-          : [];
+            ? paginator
+            : [];
 
         totalCount += typeof paginator?.total === "number" ? paginator.total : list.length;
 
@@ -802,7 +824,7 @@ export default function ParentDashboard() {
     setSavingCredentials(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/parent/children/${credModalChild.id}/credentials`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.PARENT.CHILD_CREDENTIALS(credModalChild.id)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -829,8 +851,8 @@ export default function ParentDashboard() {
       setCredPassword("");
       setCredPasswordConfirm("");
       showToast(data?.message || "Child credentials updated successfully.");
-    } catch (err: any) {
-      setCredError(err?.message || "Network error updating credentials.");
+    } catch (err: unknown) {
+      setCredError(err instanceof Error ? err.message : "Network error updating credentials.");
     } finally {
       setSavingCredentials(false);
     }
@@ -878,7 +900,7 @@ export default function ParentDashboard() {
     const baseUrl = getBackendApiUrl();
     if (token) {
       try {
-        await fetch(`${baseUrl}/api/logout`, {
+        await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGOUT}`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,
@@ -886,7 +908,7 @@ export default function ParentDashboard() {
             Accept: "application/json",
           },
         });
-      } catch {}
+      } catch { }
     }
     clearAuthSession();
     router.push("/");
@@ -911,16 +933,16 @@ export default function ParentDashboard() {
     setLoadingConversations(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.CONVERSATIONS}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data?.conversations)
           ? data.conversations
           : Array.isArray(data?.data)
-          ? data.data
-          : Array.isArray(data)
-          ? data
-          : [];
+            ? data.data
+            : Array.isArray(data)
+              ? data
+              : [];
         setConversations(list);
       }
     } catch (err) {
@@ -935,15 +957,15 @@ export default function ParentDashboard() {
     setLoadingChatContacts(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/parent/chat-contacts`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.PARENT.CHAT_CONTACTS}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
-        const list = Array.isArray(data?.contacts)
+        const list: RawChatContact[] = Array.isArray(data?.contacts)
           ? data.contacts
           : Array.isArray(data)
-          ? data
-          : [];
-        const resolvedList = list.map((c: any) => {
+            ? data
+            : [];
+        const resolvedList: ChatContact[] = list.map((c) => {
           let photo = c.profile_photo_url || c.photo || c.tutor_profile?.profile_photo_url || null;
           if (
             !photo &&
@@ -972,12 +994,12 @@ export default function ParentDashboard() {
   const fetchUnreadCount = async () => {
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/unread-count`, { headers: getAuthHeaders() });
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.UNREAD_COUNT}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         setChatUnreadCount(typeof data?.unread_count === "number" ? data.unread_count : 0);
       }
-    } catch {}
+    } catch { }
   };
 
   /* ── Fetch Messages for active conversation (GET /api/chat/conversations/{id}/messages) ── */
@@ -985,7 +1007,7 @@ export default function ParentDashboard() {
     if (!silent) setLoadingMessages(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -993,15 +1015,15 @@ export default function ParentDashboard() {
         const msgs = Array.isArray(data?.messages?.data)
           ? data.messages.data
           : Array.isArray(data?.messages)
-          ? data.messages
-          : Array.isArray(data?.data)
-          ? data.data
-          : [];
+            ? data.messages
+            : Array.isArray(data?.data)
+              ? data.data
+              : [];
         setMessages(msgs);
-        fetch(`${baseUrl}/api/chat/conversations/${convId}/read`, {
+        fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MARK_READ(convId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
-        }).catch(() => {});
+        }).catch(() => { });
         fetchUnreadCount();
       }
     } catch (err) {
@@ -1021,7 +1043,7 @@ export default function ParentDashboard() {
     const bodyText = messageBody.trim();
     const fileToSend = messageFile;
 
-    const tempId = Date.now();
+    const tempId = tempMsgIdRef.current--;
     const optimisticMsg: ChatMessage = {
       id: tempId,
       conversation_id: convId,
@@ -1054,7 +1076,7 @@ export default function ParentDashboard() {
         Accept: "application/json",
       };
 
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, {
         method: "POST",
         headers,
         body: formData,
@@ -1068,8 +1090,8 @@ export default function ParentDashboard() {
         showToast(errData?.message || "Failed to deliver message.");
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
       }
-    } catch (err: any) {
-      showToast(err?.message || "Error sending message.");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Error sending message.");
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
     } finally {
       setIsSendingMessage(false);
@@ -1077,7 +1099,7 @@ export default function ParentDashboard() {
   };
 
   /* ── Launch Directly into Chat with Contact (POST /api/chat/conversations) ── */
-  const handleLaunchContactChat = async (contact: any) => {
+  const handleLaunchContactChat = async (contact: ChatContact | { user_id: number | string; name: string; role?: string; subject?: string; has_existing_conversation?: boolean; conversation_id?: number | null }) => {
     const isRecipientAdmin =
       contact.role === "admin" ||
       contact.user_id === "admin" ||
@@ -1111,7 +1133,7 @@ export default function ParentDashboard() {
         unread_count: 0,
         other_participants: [
           {
-            id: isRecipientAdmin ? 1 : contact.user_id,
+            id: isRecipientAdmin ? 1 : Number(contact.user_id) || 0,
             name: contact.name,
             role: isRecipientAdmin ? "admin" : "tutor",
           },
@@ -1127,7 +1149,7 @@ export default function ParentDashboard() {
     setLaunchingChatId(recipientId);
     try {
       const baseUrl = getBackendApiUrl();
-      const bodyPayload: any = {
+      const bodyPayload: Record<string, string | number | undefined> = {
         recipient_id: isRecipientAdmin ? "admin" : recipientId,
         subject: contact.subject || (isRecipientAdmin ? "Parent Support Inquiry" : undefined),
       };
@@ -1135,7 +1157,7 @@ export default function ParentDashboard() {
         bodyPayload.recipient_role = "admin";
       }
 
-      const res = await fetch(`${baseUrl}/api/chat/conversations`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.CONVERSATIONS}`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(bodyPayload),
@@ -1155,8 +1177,8 @@ export default function ParentDashboard() {
       } else {
         showToast(data?.message || "Failed to start conversation.");
       }
-    } catch (err: any) {
-      showToast(err?.message || "Error starting conversation.");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Error starting conversation.");
     } finally {
       setLaunchingChatId(null);
     }
@@ -1170,21 +1192,23 @@ export default function ParentDashboard() {
     setMessages((prev) =>
       prev.map((m) => {
         if (m.id !== messageId) return m;
-        const currentReactions: any[] = Array.isArray(m.reactions) ? [...m.reactions] : [];
+        const currentReactions: (ChatReactionInput | string)[] = Array.isArray(m.reactions)
+          ? [...(m.reactions as (ChatReactionInput | string)[])]
+          : [];
         const existingIdx = currentReactions.findIndex(
-          (r: any) => (typeof r === "string" ? r === emoji : r.emoji === emoji)
+          (r) => (typeof r === "string" ? r === emoji : r.emoji === emoji)
         );
-        const updated =
+        const updated: ChatReaction[] =
           existingIdx >= 0
-            ? currentReactions.filter((_, idx) => idx !== existingIdx)
+            ? (currentReactions.filter((_, idx) => idx !== existingIdx) as ChatReaction[])
             : [
-                ...currentReactions,
-                {
-                  emoji,
-                  count: 1,
-                  users: [{ id: parentUser?.id || 1, name: parentUser?.name || "Parent" }],
-                },
-              ];
+              ...(currentReactions as ChatReaction[]),
+              {
+                emoji,
+                count: 1,
+                users: [{ id: parentUser?.id || 1, name: parentUser?.name || "Parent" }],
+              },
+            ];
         return { ...m, reactions: updated };
       })
     );
@@ -1192,7 +1216,7 @@ export default function ParentDashboard() {
     try {
       const baseUrl = getBackendApiUrl();
       const res = await fetch(
-        `${baseUrl}/api/chat/conversations/${convId}/messages/${messageId}/react`,
+        `${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_REACT(convId, messageId)}`,
         {
           method: "POST",
           headers: getAuthHeaders(),
@@ -1226,7 +1250,7 @@ export default function ParentDashboard() {
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages/${msgId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_BY_ID(convId, msgId)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
         body: JSON.stringify({ body: newBody }),
@@ -1251,19 +1275,19 @@ export default function ParentDashboard() {
       prev.map((m) =>
         m.id === messageId
           ? {
-              ...m,
-              is_deleted: true,
-              deleted_at: new Date().toISOString(),
-              body: undefined,
-              attachment_url: undefined,
-            }
+            ...m,
+            is_deleted: true,
+            deleted_at: new Date().toISOString(),
+            body: undefined,
+            attachment_url: undefined,
+          }
           : m
       )
     );
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/chat/conversations/${convId}/messages/${messageId}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGE_BY_ID(convId, messageId)}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
@@ -1277,25 +1301,63 @@ export default function ParentDashboard() {
     }
   };
 
+  const fetchUnreadCountStable = useCallback(async () => {
+    await fetchUnreadCount();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mustChange = localStorage.getItem("samin_must_change_password");
+    if (mustChange === "true") {
+      router.replace("/change-password");
+      return;
+    }
+
+    const token = localStorage.getItem("samin_auth_token");
+    const userStr = localStorage.getItem("samin_user");
+
+    queueMicrotask(() => {
+      if (userStr) {
+        try {
+          setParentUser(JSON.parse(userStr));
+        } catch { }
+      }
+      void fetchParentPortalData(token);
+      if (token) {
+        void fetchUnreadCountStable();
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (activeTab === "messages") {
-      fetchConversations();
-      fetchChatContacts();
-      fetchUnreadCount();
+      queueMicrotask(() => {
+        void fetchConversations();
+        void fetchChatContacts();
+        void fetchUnreadCountStable();
+      });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
   const childrenIdsKey = children.map((c) => c.id).join(",");
 
   useEffect(() => {
     if (!childrenIdsKey) return;
-    fetchChildReports(selectedChildId, children, 1);
-    fetchChildAttendance(selectedChildId, children);
+    queueMicrotask(() => {
+      void fetchChildReports(selectedChildId, children, 1);
+      void fetchChildAttendance(selectedChildId, children);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedChildId, childrenIdsKey]);
 
   useEffect(() => {
     if (!childrenIdsKey) return;
-    fetchChildAssignments(selectedChildId, assignmentStatusFilter, children);
+    queueMicrotask(() => {
+      void fetchChildAssignments(selectedChildId, assignmentStatusFilter, children);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedChildId, assignmentStatusFilter, childrenIdsKey]);
 
   const currentChild =
@@ -1306,19 +1368,19 @@ export default function ParentDashboard() {
     selectedChildId === "all"
       ? sessions
       : sessions.filter(
-          (s) =>
-            s.student_id === selectedChildId ||
-            (!s.student_id && currentChild && s.student_name === currentChild.student_name)
-        );
+        (s) =>
+          s.student_id === selectedChildId ||
+          (!s.student_id && currentChild && s.student_name === currentChild.student_name)
+      );
 
   const filteredRecentReports =
     selectedChildId === "all"
       ? recentReports
       : recentReports.filter(
-          (r) =>
-            r.student_id === selectedChildId ||
-            (!r.student_id && currentChild && r.student_name === currentChild.student_name)
-        );
+        (r) =>
+          r.student_id === selectedChildId ||
+          (!r.student_id && currentChild && r.student_name === currentChild.student_name)
+      );
 
   const resolvedReports = detailedReports.length > 0 ? detailedReports : filteredRecentReports;
 
@@ -2001,21 +2063,21 @@ export default function ParentDashboard() {
                     style={
                       "isUnreadBadge" in tab && tab.isUnreadBadge
                         ? {
-                            background: "#ef4444",
-                            color: "#fff",
-                            fontSize: "0.65rem",
-                            padding: "0.08rem 0.42rem",
-                            borderRadius: "999px",
-                            fontWeight: 800,
-                          }
+                          background: "#ef4444",
+                          color: "#fff",
+                          fontSize: "0.65rem",
+                          padding: "0.08rem 0.42rem",
+                          borderRadius: "999px",
+                          fontWeight: 800,
+                        }
                         : {
-                            background: isActive ? "#ccfbf1" : "#f1f5f9",
-                            color: isActive ? "#0f766e" : "#475569",
-                            fontSize: "0.68rem",
-                            padding: "0.08rem 0.42rem",
-                            borderRadius: "999px",
-                            fontWeight: 700,
-                          }
+                          background: isActive ? "#ccfbf1" : "#f1f5f9",
+                          color: isActive ? "#0f766e" : "#475569",
+                          fontSize: "0.68rem",
+                          padding: "0.08rem 0.42rem",
+                          borderRadius: "999px",
+                          fontWeight: 700,
+                        }
                     }
                   >
                     {tab.badge}
@@ -2034,11 +2096,11 @@ export default function ParentDashboard() {
           style={
             isCurrentChildCancelled && activeTab !== "children" && activeTab !== "messages"
               ? {
-                  opacity: 0.52,
-                  pointerEvents: "none",
-                  filter: "grayscale(0.4)",
-                  userSelect: "none",
-                }
+                opacity: 0.52,
+                pointerEvents: "none",
+                filter: "grayscale(0.4)",
+                userSelect: "none",
+              }
               : undefined
           }
         >
@@ -2433,13 +2495,13 @@ export default function ParentDashboard() {
                           border: cancelled
                             ? "1px solid #cbd5e1"
                             : isSelected
-                            ? "1px solid #0d9488"
-                            : "1px solid #e2e8f0",
+                              ? "1px solid #0d9488"
+                              : "1px solid #e2e8f0",
                           borderLeft: cancelled
                             ? "4px solid #94a3b8"
                             : isSelected
-                            ? "4px solid #0d9488"
-                            : "1px solid #e2e8f0",
+                              ? "4px solid #0d9488"
+                              : "1px solid #e2e8f0",
                           borderRadius: "10px",
                           padding: "1rem 1.2rem",
                           boxShadow: cancelled ? "none" : "0 1px 2px rgba(15, 23, 42, 0.04)",
@@ -2834,8 +2896,8 @@ export default function ParentDashboard() {
                                 {report.subject} &bull; {formatDisplayDate(report.date)}
                                 {report.session?.start_time
                                   ? ` (${formatShortTime(report.session.start_time)}–${formatShortTime(
-                                      report.session.end_time
-                                    )})`
+                                    report.session.end_time
+                                  )})`
                                   : ""}
                               </span>
                               {report.student_name && (
@@ -3148,10 +3210,9 @@ export default function ParentDashboard() {
                     {assignmentStatusFilter
                       ? `No ${assignmentStatusFilter} assignments found`
                       : stats.pending_assignments_count > 0
-                      ? `${stats.pending_assignments_count} pending assignment${
-                          stats.pending_assignments_count === 1 ? "" : "s"
+                        ? `${stats.pending_assignments_count} pending assignment${stats.pending_assignments_count === 1 ? "" : "s"
                         } recorded`
-                      : "No assignments to display"}
+                        : "No assignments to display"}
                   </div>
                   <div style={{ fontSize: "0.82rem" }}>
                     Homework tasks and graded submissions will show up here when assigned by tutors.
@@ -3166,10 +3227,10 @@ export default function ParentDashboard() {
                       statusLower === "graded"
                         ? { bg: "#ecfdf5", border: "#a7f3d0", color: "#047857" }
                         : statusLower === "submitted"
-                        ? { bg: "#f0f9ff", border: "#bae6fd", color: "#0369a1" }
-                        : statusLower === "overdue" || statusLower === "late"
-                        ? { bg: "#fef2f2", border: "#fecaca", color: "#b91c1c" }
-                        : { bg: "#fffbeb", border: "#fde68a", color: "#b45309" };
+                          ? { bg: "#f0f9ff", border: "#bae6fd", color: "#0369a1" }
+                          : statusLower === "overdue" || statusLower === "late"
+                            ? { bg: "#fef2f2", border: "#fecaca", color: "#b91c1c" }
+                            : { bg: "#fffbeb", border: "#fde68a", color: "#b45309" };
 
                     return (
                       <div key={hw.id} style={{ ...cardStyle, padding: "1.15rem 1.3rem" }}>
@@ -3511,8 +3572,8 @@ export default function ParentDashboard() {
                             {formatDisplayDate(log.session?.date || log.joined_at)}
                             {log.session?.start_time
                               ? ` • ${formatShortTime(log.session.start_time)} - ${formatShortTime(
-                                  log.session.end_time
-                                )}`
+                                log.session.end_time
+                              )}`
                               : ""}
                           </span>
                           {log.student_name && (
@@ -3659,7 +3720,7 @@ export default function ParentDashboard() {
                     <p style={{ fontSize: "0.8rem", margin: 0 }}>Loading tutors &amp; messages…</p>
                   </div>
                 ) : (() => {
-                  const adminContact = adminSupportContact || {
+                  const adminContact: ChatContact = adminSupportContact || {
                     user_id: "admin",
                     name: "Admin Support",
                     role: "admin",
@@ -3712,10 +3773,10 @@ export default function ParentDashboard() {
                       subtitle: matchedConv?.latest_message?.body
                         ? matchedConv.latest_message.body
                         : matchedConv?.subject
-                        ? matchedConv.subject
-                        : contact.subject
-                        ? `Tutor • ${contact.subject}`
-                        : "Assigned Tutor",
+                          ? matchedConv.subject
+                          : contact.subject
+                            ? `Tutor • ${contact.subject}`
+                            : "Assigned Tutor",
                       unread_count: matchedConv?.unread_count || 0,
                       last_message_at:
                         matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
@@ -3792,8 +3853,8 @@ export default function ParentDashboard() {
                                   background: item.isAdmin
                                     ? "#0284c7"
                                     : item.hasHistory
-                                    ? "#0d9488"
-                                    : "#94a3b8",
+                                      ? "#0d9488"
+                                      : "#94a3b8",
                                   color: "#fff",
                                   display: "flex",
                                   alignItems: "center",
@@ -3806,9 +3867,9 @@ export default function ParentDashboard() {
                               >
                                 {item.isAdmin ? (
                                   <ShieldCheck size={17} />
-                                ) : item.contact?.profile_photo_url || (item.contact as any)?.photo ? (
+                                ) : item.contact?.profile_photo_url || item.contact?.photo ? (
                                   <img
-                                    src={item.contact?.profile_photo_url || (item.contact as any)?.photo}
+                                    src={item.contact?.profile_photo_url || item.contact?.photo || ""}
                                     alt={item.name}
                                     style={{ width: "100%", height: "100%", objectFit: "cover" }}
                                   />
@@ -4076,9 +4137,9 @@ export default function ParentDashboard() {
                                 {msg.created_at_human ||
                                   (msg.created_at
                                     ? new Date(msg.created_at).toLocaleTimeString("en-GB", {
-                                        hour: "2-digit",
-                                        minute: "2-digit",
-                                      })
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })
                                     : "")}
                               </span>
                               {msg.edited_at && <span style={{ fontStyle: "italic" }}>(edited)</span>}
@@ -4091,13 +4152,13 @@ export default function ParentDashboard() {
                                 background: msg.is_deleted
                                   ? "#fef2f2"
                                   : isOwn
-                                  ? "#0d9488"
-                                  : "#f1f5f9",
+                                    ? "#0d9488"
+                                    : "#f1f5f9",
                                 border: msg.is_deleted
                                   ? "1px dashed #fca5a5"
                                   : isOwn
-                                  ? "none"
-                                  : "1px solid #e2e8f0",
+                                    ? "none"
+                                    : "1px solid #e2e8f0",
                                 color: msg.is_deleted ? "#b91c1c" : isOwn ? "#ffffff" : "#0f172a",
                                 fontSize: "0.82rem",
                                 lineHeight: 1.45,
@@ -4146,10 +4207,10 @@ export default function ParentDashboard() {
                                     Array.isArray(msg.reactions) &&
                                     msg.reactions.length > 0 && (
                                       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginTop: "0.35rem" }}>
-                                        {msg.reactions.map((r: any, rIdx: number) => (
+                                        {(msg.reactions as (ChatReaction | string)[]).map((r, rIdx: number) => (
                                           <span
                                             key={rIdx}
-                                            onClick={() => handleToggleReaction(msg.id, r.emoji || r)}
+                                            onClick={() => handleToggleReaction(msg.id, typeof r === "string" ? r : r.emoji)}
                                             style={{
                                               fontSize: "0.7rem",
                                               background: isOwn
@@ -4161,7 +4222,7 @@ export default function ParentDashboard() {
                                               cursor: "pointer",
                                             }}
                                           >
-                                            {r.emoji || r}
+                                            {typeof r === "string" ? r : r.emoji}
                                           </span>
                                         ))}
                                       </div>
@@ -4424,7 +4485,7 @@ export default function ParentDashboard() {
 
               <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", maxHeight: "300px", overflowY: "auto" }}>
                 {(() => {
-                  const adminContact = adminSupportContact || {
+                  const adminContact: ChatContact = adminSupportContact || {
                     user_id: "admin",
                     name: "Admin Support",
                     role: "admin",

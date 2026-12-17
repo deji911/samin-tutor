@@ -16,6 +16,8 @@ import {
   Bell,
   Sparkles,
 } from "lucide-react";
+import { getBackendApiUrl } from "@/app/utils/auth";
+import { API_ENDPOINTS } from "@/app/constants/endpoints";
 
 export interface AppNotification {
   id: string;
@@ -52,19 +54,6 @@ export default function NotificationEnvelope({
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const getBackendApiUrl = () => {
-    if (process.env.NEXT_PUBLIC_API_URL) {
-      return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
-    }
-    if (typeof window !== "undefined") {
-      const hostname = window.location.hostname;
-      if (hostname === "localhost" || hostname === "127.0.0.1") {
-        return "http://localhost:8000";
-      }
-    }
-    return "https://online-lesson-backend.onrender.com";
-  };
-
   const getAuthHeaders = () => {
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
     return {
@@ -81,7 +70,7 @@ export default function NotificationEnvelope({
 
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/notifications/unread-count`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.NOTIFICATIONS.UNREAD_COUNT}`, {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
@@ -105,7 +94,7 @@ export default function NotificationEnvelope({
       try {
         const baseUrl = getBackendApiUrl();
         const res = await fetch(
-          `${baseUrl}/api/notifications?filter=${currentFilter}&per_page=20&page=1`,
+          `${baseUrl}${API_ENDPOINTS.NOTIFICATIONS.LIST}?filter=${currentFilter}&per_page=20&page=1`,
           {
             headers: getAuthHeaders(),
           }
@@ -133,7 +122,7 @@ export default function NotificationEnvelope({
     setActionInProgressId(id);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/notifications/${id}/read`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.NOTIFICATIONS.MARK_READ(id)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
       });
@@ -161,7 +150,7 @@ export default function NotificationEnvelope({
     setActionInProgressId(id);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/notifications/${id}/unread`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.NOTIFICATIONS.MARK_UNREAD(id)}`, {
         method: "PATCH",
         headers: getAuthHeaders(),
       });
@@ -189,7 +178,7 @@ export default function NotificationEnvelope({
     setMarkingAll(true);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/notifications/mark-all-read`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.NOTIFICATIONS.MARK_ALL_READ}`, {
         method: "POST",
         headers: getAuthHeaders(),
       });
@@ -211,7 +200,7 @@ export default function NotificationEnvelope({
     setActionInProgressId(id);
     try {
       const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}/api/notifications/${id}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.NOTIFICATIONS.BY_ID(id)}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
