@@ -73,6 +73,9 @@ export const API_ENDPOINTS = {
     TIMETABLE: "/api/student/timetable",
     TUTORS: "/api/student/tutors",
     SESSIONS: "/api/student/sessions",
+    SESSION_REQUEST_CHANGE: (sessionId: number | string) =>
+      `/api/student/sessions/${sessionId}/request-change`,
+    CHANGE_REQUESTS: "/api/student/change-requests",
     REPORTS: "/api/student/reports",
     PROGRESS: "/api/student/progress",
     CHAT_CONTACTS: "/api/student/chat-contacts",

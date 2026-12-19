@@ -53,6 +53,7 @@ import {
 } from "lucide-react";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import { API_ENDPOINTS } from "@/app/constants/endpoints";
+import { isDateInCurrentWeek } from "@/app/utils/lessonWindow";
 
 /* ─── Types based on API responses ────────────────────────── */
 type TutorProfile = {
@@ -507,32 +508,6 @@ export default function TutorDashboard() {
   // Join Meet & Class confirmation dialog: step 1 = select (test vs begin), step 2 = double-sure confirm begin
   const [meetModalSession, setMeetModalSession] = useState<{ id: number; meeting_link: string; subject?: string; student_name?: string } | null>(null);
   const [meetModalStep, setMeetModalStep] = useState<"choose" | "confirm">("choose");
-
-  // Helper: check if a date (YYYY-MM-DD or parseable) falls in the current calendar week (Monday to Sunday)
-  const isDateInCurrentWeek = (dateStr?: string | null): boolean => {
-    if (!dateStr) return false;
-    try {
-      const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return false;
-      const now = new Date();
-
-      // Get Monday of current week (00:00:00)
-      const currentDay = now.getDay(); // 0 is Sun, 1 is Mon...
-      const diffToMonday = currentDay === 0 ? -6 : 1 - currentDay;
-      const monday = new Date(now);
-      monday.setDate(now.getDate() + diffToMonday);
-      monday.setHours(0, 0, 0, 0);
-
-      // Get Sunday of current week (23:59:59.999)
-      const sunday = new Date(monday);
-      sunday.setDate(monday.getDate() + 6);
-      sunday.setHours(23, 59, 59, 999);
-
-      return d >= monday && d <= sunday;
-    } catch {
-      return false;
-    }
-  };
 
   // Logout confirmation modal
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -1950,8 +1925,23 @@ export default function TutorDashboard() {
     }
   });
 
+  const isUpcomingActiveStatus = (status?: string) =>
+    status === "scheduled" || status === "rescheduled";
+
+  const getSessionTimestamp = (date?: string, time?: string) => {
+    const normalizedTime = time ? (time.length === 5 ? `${time}:00` : time) : "00:00:00";
+    const parsed = Date.parse(`${date || ""}T${normalizedTime}`);
+    return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
+  };
+
+  const sortedUpcomingSessions = [...upcomingSessions].sort((a, b) => {
+    const diff = getSessionTimestamp(a.date, a.start_time) - getSessionTimestamp(b.date, b.start_time);
+    if (diff !== 0) return diff;
+    return `${a.date || ""} ${a.start_time || ""}`.localeCompare(`${b.date || ""} ${b.start_time || ""}`);
+  });
+
   // Next upcoming session
-  const nextSession = upcomingSessions.find((s) => s.status === "scheduled");
+  const nextSession = sortedUpcomingSessions.find((s) => isUpcomingActiveStatus(s.status));
 
   /* ── Login screen if not authed ── */
   if (checking) return null;
@@ -2577,7 +2567,7 @@ export default function TutorDashboard() {
                       </div>
                     ) : (
                       <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                        {upcomingSessions.slice(0, 5).map((session) => (
+                        {sortedUpcomingSessions.slice(0, 5).map((session) => (
                           <div
                             key={session.id}
                             className="table-row"
@@ -2705,7 +2695,7 @@ export default function TutorDashboard() {
                                 >
                                   <RotateCcw size={11} /> Change Pending
                                 </span>
-                              ) : session.status === "scheduled" ? (
+                              ) : isUpcomingActiveStatus(session.status) ? (
                                 <button
                                   onClick={() => openChangeRequestModal(session)}
                                   className="action-btn"
@@ -2716,7 +2706,7 @@ export default function TutorDashboard() {
                                 </button>
                               ) : null}
 
-                              {session.status === "scheduled" && (
+                              {isUpcomingActiveStatus(session.status) && (
                                 (() => {
                                   const hasStarted = Boolean(sessionAttendance[session.id]?.joined);
                                   return (
@@ -2962,7 +2952,7 @@ export default function TutorDashboard() {
                       </div>
                     ) : (
                       <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                        {upcomingSessions.map((session) => (
+                        {sortedUpcomingSessions.map((session) => (
                           <div
                             key={session.id}
                             className="table-row"
@@ -3089,7 +3079,7 @@ export default function TutorDashboard() {
                                 >
                                   <RotateCcw size={11} /> Change Pending
                                 </span>
-                              ) : session.status === "scheduled" ? (
+                              ) : isUpcomingActiveStatus(session.status) ? (
                                 <button
                                   onClick={() => openChangeRequestModal(session)}
                                   className="action-btn"
@@ -3100,7 +3090,7 @@ export default function TutorDashboard() {
                                 </button>
                               ) : null}
 
-                              {session.status === "scheduled" && (
+                              {isUpcomingActiveStatus(session.status) && (
                                 (() => {
                                   const hasStarted = Boolean(sessionAttendance[session.id]?.joined);
                                   return (
@@ -3563,7 +3553,7 @@ export default function TutorDashboard() {
                                       >
                                         <RotateCcw size={10} /> Pending
                                       </span>
-                                    ) : sess.status === "scheduled" ? (
+                                    ) : isUpcomingActiveStatus(sess.status) ? (
                                       <button
                                         onClick={() => openChangeRequestModal(sess)}
                                         className="action-btn"
@@ -3573,7 +3563,7 @@ export default function TutorDashboard() {
                                         <RotateCcw size={12} /> Reschedule
                                       </button>
                                     ) : null}
-                                    {sess.status === "scheduled" && (
+                                    {isUpcomingActiveStatus(sess.status) && (
                                       (() => {
                                         const hasStarted = Boolean(sessionAttendance[sess.id]?.joined);
                                         return (

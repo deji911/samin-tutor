@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import { API_ENDPOINTS } from "@/app/constants/endpoints";
+import { isDateInCurrentWeek } from "@/app/utils/lessonWindow";
 
 /* ─── Types matching StudentPortalController responses ─────── */
 type StudentProfile = {
@@ -281,48 +282,16 @@ const statusStyle: Record<string, { bg: string; color: string; border: string }>
   overdue: { bg: "#fef2f2", color: "#991b1b", border: "#fecaca" },
 };
 
-/* ── Sample Fallback Data for when backend endpoint is initialising ── */
-const sampleStudent: StudentProfile = {
-  id: 10,
-  student_name: "Liam Jenkins",
-  parent_name: "Sarah Jenkins",
-  email: "sarah.jenkins@example.com",
-  phone: "+447911000222",
-  subjects: ["Mathematics", "Physics"],
-  level: "GCSE preparation",
-  status: "matched",
-  notes: "Prefers evening sessions.",
-};
-
-const sampleAssignedTutors: AssignedTutor[] = [
-  {
-    id: 5,
-    name: "Jane Smith",
-    email: "jane.smith@example.com",
-    phone: "+447911123456",
-    qualification: "BSc Mathematics, University of Leeds",
-    subject: "Mathematics",
-    notes: "Focus on algebra and exam practice.",
-    pivot_notes: "Weekly GCSE revision sessions",
-    weekly_slots: [
-      { id: 1, day_of_week: "monday", start_time: "16:00:00", end_time: "17:00:00", subject: "Mathematics" },
-      { id: 2, day_of_week: "thursday", start_time: "17:00:00", end_time: "18:00:00", subject: "Mathematics" },
-    ],
-  },
-];
-
-const sampleNextSession: LessonSession = {
-  id: 25,
-  student_id: 10,
-  tutor_id: 5,
-  date: "2026-10-26",
-  start_time: "16:00:00",
-  end_time: "17:00:00",
-  subject: "Mathematics",
-  status: "scheduled",
-  meeting_link: "https://meet.google.com/abc-defg-hij",
-  notes: "Chapter 4 Trigonometry & Graphs revision",
-  tutor: { id: 5, name: "Jane Smith", email: "jane.smith@example.com", phone: "+447911123456" },
+const emptyStudent: StudentProfile = {
+  id: 0,
+  student_name: "",
+  parent_name: "",
+  email: "",
+  phone: "",
+  subjects: [],
+  level: "",
+  status: "",
+  notes: "",
 };
 
 export default function StudentPortalDashboard() {
@@ -342,15 +311,15 @@ export default function StudentPortalDashboard() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Core Student State
-  const [student, setStudent] = useState<StudentProfile>(sampleStudent);
-  const [assignedTutors, setAssignedTutors] = useState<AssignedTutor[]>(sampleAssignedTutors);
-  const [nextSession, setNextSession] = useState<LessonSession | null>(sampleNextSession);
+  const [student, setStudent] = useState<StudentProfile>(emptyStudent);
+  const [assignedTutors, setAssignedTutors] = useState<AssignedTutor[]>([]);
+  const [nextSession, setNextSession] = useState<LessonSession | null>(null);
   const [weeklyTimetable, setWeeklyTimetable] = useState<TimetableSlot[]>([]);
   const [upcomingSessions, setUpcomingSessions] = useState<LessonSession[]>([]);
   const [stats, setStats] = useState({
-    total_assigned_tutors: 1,
-    completed_lessons: 8,
-    upcoming_lessons: 4,
+    total_assigned_tutors: 0,
+    completed_lessons: 0,
+    upcoming_lessons: 0,
   });
 
   // Sessions Tab State
@@ -413,32 +382,6 @@ export default function StudentPortalDashboard() {
   // Join Meet & Class confirmation dialog: step 1 = select (test vs begin), step 2 = double-sure confirm begin
   const [meetModalSession, setMeetModalSession] = useState<{ id: number; meeting_link: string; subject?: string; tutor_name?: string } | null>(null);
   const [meetModalStep, setMeetModalStep] = useState<"choose" | "confirm">("choose");
-
-  // Helper: check if a date (YYYY-MM-DD or parseable) falls in the current calendar week (Monday to Sunday)
-  const isDateInCurrentWeek = (dateStr?: string | null): boolean => {
-    if (!dateStr) return false;
-    try {
-      const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return false;
-      const now = new Date();
-
-      // Get Monday of current week (00:00:00)
-      const currentDay = now.getDay();
-      const diffToMonday = currentDay === 0 ? -6 : 1 - currentDay;
-      const monday = new Date(now);
-      monday.setDate(now.getDate() + diffToMonday);
-      monday.setHours(0, 0, 0, 0);
-
-      // Get Sunday of current week (23:59:59.999)
-      const sunday = new Date(monday);
-      sunday.setDate(monday.getDate() + 6);
-      sunday.setHours(23, 59, 59, 999);
-
-      return d >= monday && d <= sunday;
-    } catch {
-      return false;
-    }
-  };
 
   // Logout confirmation modal state
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -504,13 +447,13 @@ export default function StudentPortalDashboard() {
           });
           setAssignedTutors(resolved);
         }
-        if (data?.next_session) setNextSession(data.next_session);
+        setNextSession(data?.next_session ?? null);
         if (Array.isArray(data?.weekly_timetable)) setWeeklyTimetable(data.weekly_timetable);
         if (Array.isArray(data?.upcoming_sessions)) setUpcomingSessions(data.upcoming_sessions);
         if (data?.stats) setStats(data.stats);
       }
     } catch (err) {
-      console.warn("Could not connect to /api/student/dashboard, using cache/mock data:", err);
+      console.warn("Could not connect to /api/student/dashboard:", err);
     }
   };
 
@@ -1139,6 +1082,18 @@ export default function StudentPortalDashboard() {
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
     const userStr = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
 
+    if (userStr) {
+      try {
+        const u = JSON.parse(userStr);
+        setStudent((prev) => ({
+          ...prev,
+          id: u.student_id || u.id || prev.id,
+          student_name: u.student_name || u.name || prev.student_name,
+          email: u.email || prev.email,
+        }));
+      } catch {}
+    }
+
     if (token) {
       setIsAuthed(true);
       Promise.all([
@@ -1461,7 +1416,7 @@ export default function StudentPortalDashboard() {
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {student.student_name}
+                  {student.student_name || "Student"}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.25rem", marginTop: "0.1rem" }}>
                   <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0d9488", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
@@ -1499,7 +1454,7 @@ export default function StudentPortalDashboard() {
             </button>
             <div>
               <h1 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                {activeTab === "overview" && `Welcome, ${student.student_name}!`}
+                {activeTab === "overview" && (student.student_name ? `Welcome, ${student.student_name}!` : "Student Dashboard")}
                 {activeTab === "timetable" && "Weekly Lesson Timetable"}
                 {activeTab === "tutors" && "My Assigned Tutors"}
                 {activeTab === "sessions" && "Lesson Session History"}
@@ -1571,6 +1526,13 @@ export default function StudentPortalDashboard() {
           {/* ══════════════ 1. OVERVIEW TAB ══════════════ */}
           {activeTab === "overview" && (
             <div className="page-enter" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+              {initialLoading && !nextSession && assignedTutors.length === 0 && (
+                <div className="dash-card" style={{ padding: "1.25rem", display: "flex", alignItems: "center", gap: "0.75rem", color: "#64748b", fontSize: "0.84rem" }}>
+                  <RefreshCw size={18} className="spin" color="#0d9488" />
+                  <span>Loading your lessons and tutor details…</span>
+                </div>
+              )}
+
               {/* Next Session Featured Banner */}
               {nextSession && (
                 <div

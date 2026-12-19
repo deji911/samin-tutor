@@ -508,6 +508,93 @@ type AdminChatContact = {
   photo?: string | null;
 };
 
+const isOversightSuperAdmin = (
+  person?: { id?: number | string; name?: string | null; role?: string | null; email?: string | null } | null,
+  loggedInUser?: { id?: number | string; name?: string | null; role?: string | null; email?: string | null } | null
+) => {
+  if (!person) return false;
+  const roleNorm = (person.role || "").toLowerCase().replace(/[\s_-]+/g, "");
+  if (roleNorm === "superadmin" || roleNorm.includes("superadmin") || roleNorm === "super") return true;
+
+  const nameNorm = (person.name || "").trim().toLowerCase();
+  if (
+    nameNorm.includes("super admin") ||
+    nameNorm.includes("superadmin") ||
+    nameNorm.includes("super_admin") ||
+    nameNorm.includes("master admin")
+  ) {
+    return true;
+  }
+
+  const emailNorm = (person.email || "").trim().toLowerCase();
+  if (emailNorm === ADMIN_EMAIL.toLowerCase() || emailNorm === "admin@samin.edu") return true;
+
+  if (loggedInUser) {
+    const loggedRoleNorm = (loggedInUser.role || "").toLowerCase().replace(/[\s_-]+/g, "");
+    const isLoggedSuperAdmin =
+      loggedRoleNorm === "superadmin" ||
+      loggedRoleNorm.includes("superadmin") ||
+      (loggedInUser.email || "").trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    if (isLoggedSuperAdmin) {
+      if (person.id !== undefined && loggedInUser.id !== undefined && String(person.id) === String(loggedInUser.id)) {
+        return true;
+      }
+      if (emailNorm && loggedInUser.email && emailNorm === loggedInUser.email.trim().toLowerCase()) {
+        return true;
+      }
+      if (nameNorm && loggedInUser.name && nameNorm === loggedInUser.name.trim().toLowerCase()) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+const getCleanOversightSubject = (
+  conv: AdminChatConversation,
+  rawParticipants: AdminChatConversation["participants"],
+  visibleParticipants: AdminChatConversation["participants"],
+  loggedInUser?: { id?: number | string; name?: string | null; role?: string | null; email?: string | null } | null
+) => {
+  const fallbackTitle =
+    visibleParticipants.map((p) => p.name).filter(Boolean).join(" & ") || `Conversation #${conv.id}`;
+  const rawSubject = (conv.subject || "").trim();
+  if (!rawSubject) return fallbackTitle;
+
+  const subjLower = rawSubject.toLowerCase();
+  if (
+    subjLower.includes("super admin") ||
+    subjLower.includes("superadmin") ||
+    subjLower.includes("master admin") ||
+    subjLower === "admin support" ||
+    subjLower === "samin admin support" ||
+    subjLower === "platform support"
+  ) {
+    return fallbackTitle;
+  }
+
+  const superAdmins = rawParticipants.filter((p) => isOversightSuperAdmin(p, loggedInUser));
+  const mentionsSuperAdminName = superAdmins.some((sa) => {
+    const n = (sa.name || "").trim().toLowerCase();
+    return n.length > 1 && subjLower.includes(n);
+  });
+  if (mentionsSuperAdminName) return fallbackTitle;
+
+  const loggedRoleNorm = (loggedInUser?.role || "").toLowerCase().replace(/[\s_-]+/g, "");
+  if (
+    (loggedRoleNorm.includes("superadmin") ||
+      (loggedInUser?.email || "").trim().toLowerCase() === ADMIN_EMAIL.toLowerCase()) &&
+    loggedInUser?.name &&
+    loggedInUser.name.trim().length > 1 &&
+    subjLower.includes(loggedInUser.name.trim().toLowerCase())
+  ) {
+    return fallbackTitle;
+  }
+
+  return rawSubject;
+};
+
 const statusStyle: Record<string, { bg: string; color: string; label?: string }> = {
   "New Inquiry": { bg: "#fef3c7", color: "#b45309", label: "New Inquiry" },
   "Diagnostic Scheduled": { bg: "#dbeafe", color: "#1d4ed8", label: "Diagnostic Scheduled" },
@@ -627,6 +714,7 @@ export default function AdminDashboard() {
   const [isTimetableModalOpen, setIsTimetableModalOpen] = useState(false);
   const [timetableStudent, setTimetableStudent] = useState<any | null>(null);
   const [timetableSlots, setTimetableSlots] = useState<TimetableSlot[]>([]);
+  const [upcomingTimetableSessions, setUpcomingTimetableSessions] = useState<CalendarSession[]>([]);
   const [calendarSessions, setCalendarSessions] = useState<CalendarSession[]>([]);
   const [loadingTimetable, setLoadingTimetable] = useState(false);
   const [generatingSessions, setGeneratingSessions] = useState(false);
@@ -893,6 +981,26 @@ export default function AdminDashboard() {
     return /^\d+$/.test(cleanId) ? cleanId : id;
   };
 
+  const parseSessionDateTime = (date?: string, time?: string): number => {
+    if (!date) return Number.MAX_SAFE_INTEGER;
+    const normalizedTime = time ? (time.length === 5 ? `${time}:00` : time) : "00:00:00";
+    const parsed = Date.parse(`${date}T${normalizedTime}`);
+    return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
+  };
+
+  const formatSessionDateParts = (date?: string) => {
+    if (!date) return { weekday: "Session", dayMonth: "TBD", year: "" };
+    const localDate = new Date(`${date}T00:00:00`);
+    if (Number.isNaN(localDate.getTime())) {
+      return { weekday: "Session", dayMonth: date, year: "" };
+    }
+    return {
+      weekday: localDate.toLocaleDateString("en-GB", { weekday: "short" }),
+      dayMonth: localDate.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
+      year: String(localDate.getFullYear()),
+    };
+  };
+
   const fetchStudentTimetable = async (id: string | number) => {
     const targetId = resolveStudentId(id);
     const baseUrl = getBackendApiUrl();
@@ -905,12 +1013,14 @@ export default function AdminDashboard() {
 
       if (res.ok) {
         const data = await res.json();
-        const slots = data.weekly_timetable || [];
-        const upcoming = data.upcoming_sessions || [];
-        setTimetableSlots(Array.isArray(slots) ? slots : []);
-        if (Array.isArray(upcoming) && upcoming.length > 0) {
-          setCalendarSessions(upcoming);
-        }
+        const slots = Array.isArray(data.weekly_timetable) ? data.weekly_timetable : [];
+        const rawUpcoming = Array.isArray(data.upcoming_sessions) ? data.upcoming_sessions : [];
+        const sortedUpcoming = [...rawUpcoming].sort(
+          (a, b) => parseSessionDateTime(a.date, a.start_time) - parseSessionDateTime(b.date, b.start_time)
+        );
+        setTimetableSlots(slots);
+        setUpcomingTimetableSessions(sortedUpcoming);
+        setCalendarSessions((prev) => (prev.length === 0 && sortedUpcoming.length > 0 ? sortedUpcoming : prev));
       }
     } catch (err) {
       console.error("Error fetching timetable:", err);
@@ -963,6 +1073,9 @@ export default function AdminDashboard() {
       student_id: realStudentId,
     };
     setTimetableStudent(resolvedStudent);
+    setTimetableSlots([]);
+    setUpcomingTimetableSessions([]);
+    setCalendarSessions([]);
     setIsTimetableModalOpen(true);
     setTimetableTab("recurring");
     const sub = Array.isArray(student.subjects) && student.subjects.length > 0
@@ -1061,7 +1174,10 @@ export default function AdminDashboard() {
       showToast(data?.message || "Weekly recurring slot removed successfully.");
       setTimetableSlots((prev) => prev.filter((s) => s.id !== slotId));
       if (timetableStudent) {
-        fetchStudentSessions(timetableStudent.id);
+        await Promise.all([
+          fetchStudentTimetable(timetableStudent.id),
+          fetchStudentSessions(timetableStudent.id),
+        ]);
       }
     } catch (err: any) {
       console.error("Delete slot error:", err);
@@ -1089,7 +1205,10 @@ export default function AdminDashboard() {
 
       const json = await res.json().catch(() => null);
       showToast(json?.message || `✅ Successfully generated sessions for the next ${weeks} weeks!`);
-      await fetchStudentSessions(targetId);
+      await Promise.all([
+        fetchStudentTimetable(targetId),
+        fetchStudentSessions(targetId),
+      ]);
     } catch (err: any) {
       console.error("Generate sessions error:", err);
       showToast(`⚠️ ${err.message || "Failed to generate sessions."}`);
@@ -1138,22 +1257,29 @@ export default function AdminDashboard() {
       const json = await res.json().catch(() => null);
       showToast(json?.message || `✅ Session #${editingSession.id} updated successfully!`);
 
-      setCalendarSessions((prev) =>
-        prev.map((s) =>
-          s.id === editingSession.id
-            ? {
-                ...s,
-                status: editSessionStatus,
-                date: editSessionDate,
-                start_time: editSessionStartTime,
-                end_time: editSessionEndTime,
-                meeting_link: editSessionMeetingLink,
-                notes: editSessionNotes,
-              }
-            : s
-        )
-      );
+      const mergeSessionUpdate = (prev: CalendarSession[]) =>
+        prev
+          .map((s) =>
+            s.id === editingSession.id
+              ? {
+                  ...s,
+                  status: editSessionStatus,
+                  date: editSessionDate,
+                  start_time: editSessionStartTime,
+                  end_time: editSessionEndTime,
+                  meeting_link: editSessionMeetingLink,
+                  notes: editSessionNotes,
+                }
+              : s
+          )
+          .sort((a, b) => parseSessionDateTime(a.date, a.start_time) - parseSessionDateTime(b.date, b.start_time));
+
+      setCalendarSessions(mergeSessionUpdate);
+      setUpcomingTimetableSessions(mergeSessionUpdate);
       setEditingSession(null);
+      if (timetableStudent?.id) {
+        fetchStudentTimetable(timetableStudent.id);
+      }
     } catch (err: any) {
       console.error("Update session error:", err);
       showToast(`⚠️ ${err.message || "Failed to update session."}`);
@@ -1180,6 +1306,12 @@ export default function AdminDashboard() {
       setCalendarSessions((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, status: newStatus } : s))
       );
+      setUpcomingTimetableSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, status: newStatus } : s))
+      );
+      if (timetableStudent?.id) {
+        fetchStudentTimetable(timetableStudent.id);
+      }
     } catch (err: any) {
       console.error("Quick status error:", err);
       showToast(`⚠️ ${err.message || "Failed to update session status."}`);
@@ -2581,7 +2713,10 @@ export default function AdminDashboard() {
       fetchAdminChangeRequests(changeRequestsPage, changeRequestsStatusFilter);
       // Refresh student timetable / sessions in background
       if (timetableStudent) {
-        fetchStudentSessions(timetableStudent.id);
+        await Promise.all([
+          fetchStudentTimetable(timetableStudent.id),
+          fetchStudentSessions(timetableStudent.id),
+        ]);
       }
     } catch (err: any) {
       console.error("Review change request error:", err);
@@ -3496,7 +3631,7 @@ export default function AdminDashboard() {
                     <UserPlus size={14} /> Review Applicants {applicants.length > 0 && `(${applicants.length})`}
                   </button>
                   <button onClick={() => setActiveTab("bookings")} style={{ padding: "0.55rem 1rem", background: "#fff", color: "#0f172a", border: "1.5px solid #e2e8f0", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                    <Calendar size={14} /> View Bookings
+                    <Calendar size={14} /> Enrollment
                   </button>
                   <button onClick={() => setActiveTab("tutors")} style={{ padding: "0.55rem 1rem", background: "#fff", color: "#0f172a", border: "1.5px solid #e2e8f0", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
                     <GraduationCap size={14} /> Manage Tutors
@@ -5290,7 +5425,33 @@ export default function AdminDashboard() {
                       <div style={{ display: "flex", flexDirection: "column" }}>
                         {adminChats.map((conv) => {
                           const isSelected = selectedAdminConv?.id === conv.id;
-                          const participantsStr = conv.participants?.map((p) => p.name).join(" & ") || "Unknown participants";
+                          const rawParticipants = Array.isArray(conv.participants) ? conv.participants : [];
+                          const visibleParticipants = rawParticipants.filter(
+                            (p) => !isOversightSuperAdmin(p, currentUser)
+                          );
+                          const displayTitle = getCleanOversightSubject(
+                            conv,
+                            rawParticipants,
+                            visibleParticipants,
+                            currentUser
+                          );
+                          const superAdminNames = rawParticipants
+                            .filter((p) => isOversightSuperAdmin(p, currentUser))
+                            .map((p) => (p.name || "").trim().toLowerCase())
+                            .filter(Boolean);
+                          const latestSenderRaw = conv.latest_message?.sender_name || "";
+                          const latestSenderNorm = latestSenderRaw.trim().toLowerCase();
+                          const isLatestFromSuperAdmin =
+                            superAdminNames.includes(latestSenderNorm) ||
+                            latestSenderNorm.includes("super admin") ||
+                            latestSenderNorm.includes("superadmin") ||
+                            latestSenderNorm.includes("master admin");
+                          const nonSuperAdminAdmin = visibleParticipants.find(
+                            (p) => (p.role || "").toLowerCase() === "admin"
+                          );
+                          const latestSenderDisplay = isLatestFromSuperAdmin
+                            ? nonSuperAdminAdmin?.name || "Admin"
+                            : latestSenderRaw;
 
                           return (
                             <div
@@ -5352,16 +5513,18 @@ export default function AdminDashboard() {
                               </div>
 
                               <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a", marginBottom: "0.2rem" }}>
-                                {conv.subject || participantsStr}
+                                {displayTitle}
                               </div>
 
-                              <div style={{ fontSize: "0.72rem", color: "#64748b", marginBottom: "0.35rem" }}>
-                                {conv.participants?.map((p) => (
-                                  <span key={p.id} style={{ marginRight: "0.4rem" }}>
-                                    <strong>{p.name}</strong> ({p.role})
-                                  </span>
-                                ))}
-                              </div>
+                              {visibleParticipants.length > 0 && (
+                                <div style={{ fontSize: "0.72rem", color: "#64748b", marginBottom: "0.35rem" }}>
+                                  {visibleParticipants.map((p) => (
+                                    <span key={p.id} style={{ marginRight: "0.4rem" }}>
+                                      <strong>{p.name}</strong> ({p.role})
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
 
                               {conv.latest_message && (
                                 <p
@@ -5375,7 +5538,7 @@ export default function AdminDashboard() {
                                   }}
                                 >
                                   <span style={{ fontWeight: 600, color: "#475569" }}>
-                                    {conv.latest_message.sender_name}:
+                                    {latestSenderDisplay}:
                                   </span>{" "}
                                   {conv.latest_message.body || (conv.latest_message.has_attachment ? "📎 Sent an attachment" : "")}
                                 </p>
@@ -5511,81 +5674,98 @@ export default function AdminDashboard() {
                           gap: "0.75rem",
                         }}
                       >
-                        <div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.25rem" }}>
-                            <span
-                              style={{
-                                fontSize: "0.68rem",
-                                fontWeight: 700,
-                                textTransform: "uppercase",
-                                padding: "0.15rem 0.5rem",
-                                borderRadius: "4px",
-                                background:
-                                  selectedAdminConv.type === "student_tutor"
-                                    ? "#dcfce7"
-                                    : selectedAdminConv.type === "tutor_admin"
-                                    ? "#fef3c7"
-                                    : selectedAdminConv.type === "parent_admin"
-                                    ? "#f3e8ff"
-                                    : selectedAdminConv.type === "student_admin"
-                                    ? "#e0f2fe"
-                                    : "#f1f5f9",
-                                color:
-                                  selectedAdminConv.type === "student_tutor"
-                                    ? "#15803d"
-                                    : selectedAdminConv.type === "tutor_admin"
-                                    ? "#b45309"
-                                    : selectedAdminConv.type === "parent_admin"
-                                    ? "#7e22ce"
-                                    : selectedAdminConv.type === "student_admin"
-                                    ? "#0369a1"
-                                    : "#475569",
-                              }}
-                            >
-                              {selectedAdminConv.type.replace(/_/g, " ")}
-                            </span>
-                            <span style={{ fontSize: "0.82rem", fontWeight: 800, color: "#0f172a" }}>
-                              {selectedAdminConv.subject || `Conversation #${selectedAdminConv.id}`}
-                            </span>
-                          </div>
+                        {(() => {
+                          const rawHeaderParticipants = Array.isArray(selectedAdminConv.participants)
+                            ? selectedAdminConv.participants
+                            : [];
+                          const headerParticipants = rawHeaderParticipants.filter(
+                            (p) => !isOversightSuperAdmin(p, currentUser)
+                          );
+                          const headerTitle = getCleanOversightSubject(
+                            selectedAdminConv,
+                            rawHeaderParticipants,
+                            headerParticipants,
+                            currentUser
+                          );
 
-                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.6rem", fontSize: "0.74rem", color: "#475569" }}>
-                            {selectedAdminConv.participants?.map((p) => (
-                              <span
-                                key={p.id}
-                                style={{
-                                  background: "#fff",
-                                  border: "1px solid #e2e8f0",
-                                  borderRadius: "6px",
-                                  padding: "0.2rem 0.5rem",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "0.3rem",
-                                }}
-                              >
-                                <strong>{p.name}</strong>
-                                <span style={{ color: "#64748b" }}>({p.role})</span>
-                                {p.email && <span style={{ color: "#94a3b8", fontSize: "0.68rem" }}>• {p.email}</span>}
-                              </span>
-                            ))}
+                          return (
+                            <div>
+                              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.25rem" }}>
+                                <span
+                                  style={{
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    textTransform: "uppercase",
+                                    padding: "0.15rem 0.5rem",
+                                    borderRadius: "4px",
+                                    background:
+                                      selectedAdminConv.type === "student_tutor"
+                                        ? "#dcfce7"
+                                        : selectedAdminConv.type === "tutor_admin"
+                                        ? "#fef3c7"
+                                        : selectedAdminConv.type === "parent_admin"
+                                        ? "#f3e8ff"
+                                        : selectedAdminConv.type === "student_admin"
+                                        ? "#e0f2fe"
+                                        : "#f1f5f9",
+                                    color:
+                                      selectedAdminConv.type === "student_tutor"
+                                        ? "#15803d"
+                                        : selectedAdminConv.type === "tutor_admin"
+                                        ? "#b45309"
+                                        : selectedAdminConv.type === "parent_admin"
+                                        ? "#7e22ce"
+                                        : selectedAdminConv.type === "student_admin"
+                                        ? "#0369a1"
+                                        : "#475569",
+                                  }}
+                                >
+                                  {selectedAdminConv.type.replace(/_/g, " ")}
+                                </span>
+                                <span style={{ fontSize: "0.82rem", fontWeight: 800, color: "#0f172a" }}>
+                                  {headerTitle}
+                                </span>
+                              </div>
 
-                            {selectedAdminConv.lesson_session_id && (
-                              <span
-                                style={{
-                                  background: "#fef3c7",
-                                  color: "#b45309",
-                                  border: "1px solid #fde68a",
-                                  borderRadius: "6px",
-                                  padding: "0.2rem 0.5rem",
-                                  fontSize: "0.7rem",
-                                  fontWeight: 600,
-                                }}
-                              >
-                                Session #{selectedAdminConv.lesson_session_id}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.6rem", fontSize: "0.74rem", color: "#475569" }}>
+                                {headerParticipants.map((p) => (
+                                  <span
+                                    key={p.id}
+                                    style={{
+                                      background: "#fff",
+                                      border: "1px solid #e2e8f0",
+                                      borderRadius: "6px",
+                                      padding: "0.2rem 0.5rem",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: "0.3rem",
+                                    }}
+                                  >
+                                    <strong>{p.name}</strong>
+                                    <span style={{ color: "#64748b" }}>({p.role})</span>
+                                    {p.email && <span style={{ color: "#94a3b8", fontSize: "0.68rem" }}>• {p.email}</span>}
+                                  </span>
+                                ))}
+
+                                {selectedAdminConv.lesson_session_id && (
+                                  <span
+                                    style={{
+                                      background: "#fef3c7",
+                                      color: "#b45309",
+                                      border: "1px solid #fde68a",
+                                      borderRadius: "6px",
+                                      padding: "0.2rem 0.5rem",
+                                      fontSize: "0.7rem",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    Session #{selectedAdminConv.lesson_session_id}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         <button
                           onClick={() => fetchAdminChatConvDetail(selectedAdminConv.id)}
@@ -5660,7 +5840,9 @@ export default function AdminDashboard() {
                                   }}
                                 >
                                   <span style={{ fontWeight: 700, color: "#1e293b" }}>
-                                    {msg.sender?.name || "Participant"}
+                                    {isOversightSuperAdmin(msg.sender, currentUser)
+                                      ? "Admin"
+                                      : msg.sender?.name || "Participant"}
                                   </span>
                                   <span
                                     style={{
@@ -5672,7 +5854,9 @@ export default function AdminDashboard() {
                                       color: isTutor ? "#0f766e" : isStudent ? "#3730a3" : "#475569",
                                     }}
                                   >
-                                    {msg.sender?.role || "user"}
+                                    {isOversightSuperAdmin(msg.sender, currentUser)
+                                      ? "admin"
+                                      : msg.sender?.role || "user"}
                                   </span>
                                   <span>•</span>
                                   <span>
@@ -7939,6 +8123,229 @@ export default function AdminDashboard() {
                       ))}
                     </div>
                   )}
+
+                  {/* Upcoming Sessions from GET /api/admin/students/{id}/timetable */}
+                  <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "1.25rem", marginTop: "0.25rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                          <h4 style={{ margin: 0, fontSize: "0.92rem", fontWeight: 800, color: "#0f172a" }}>
+                            Upcoming Lesson Sessions
+                          </h4>
+                          <span style={{ fontSize: "0.7rem", fontWeight: 800, color: "#0369a1", background: "#e0f2fe", padding: "0.12rem 0.5rem", borderRadius: "20px" }}>
+                            {upcomingTimetableSessions.length}
+                          </span>
+                        </div>
+                        <p style={{ margin: "0.15rem 0 0", fontSize: "0.74rem", color: "#64748b" }}>
+                          Next dated lessons from this student&apos;s timetable, ordered chronologically.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setTimetableTab("sessions")}
+                        style={{
+                          padding: "0.38rem 0.8rem",
+                          background: "#f8fafc",
+                          color: "#0369a1",
+                          border: "1px solid #bae6fd",
+                          borderRadius: "8px",
+                          fontSize: "0.74rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.3rem",
+                        }}
+                      >
+                        <CalendarDays size={13} /> Manage All Sessions ({calendarSessions.length})
+                      </button>
+                    </div>
+
+                    {loadingTimetable ? (
+                      <div style={{ padding: "1.75rem", textAlign: "center", color: "#64748b", background: "#f8fafc", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
+                        <span style={{ fontSize: "0.8rem" }}>Loading upcoming sessions...</span>
+                      </div>
+                    ) : upcomingTimetableSessions.length === 0 ? (
+                      <div style={{ background: "#f8fafc", border: "1.5px dashed #cbd5e1", borderRadius: "12px", padding: "1.5rem", textAlign: "center" }}>
+                        <CalendarDays size={28} color="#94a3b8" style={{ marginBottom: "0.4rem" }} />
+                        <div style={{ fontWeight: 700, fontSize: "0.85rem", color: "#0f172a" }}>No Upcoming Sessions Scheduled</div>
+                        <p style={{ fontSize: "0.76rem", color: "#64748b", margin: "0.25rem auto 0.8rem", maxWidth: "380px" }}>
+                          {timetableSlots.length > 0
+                            ? "Generate upcoming calendar dates from this student's recurring weekly timetable slots."
+                            : "Add a weekly recurring slot above to automatically generate upcoming lessons."}
+                        </p>
+                        {timetableSlots.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => generateFutureSessions(4)}
+                            disabled={generatingSessions}
+                            style={{
+                              padding: "0.42rem 0.95rem",
+                              background: "linear-gradient(135deg,#0284c7,#0369a1)",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "8px",
+                              fontSize: "0.76rem",
+                              fontWeight: 700,
+                              cursor: generatingSessions ? "not-allowed" : "pointer",
+                            }}
+                          >
+                            {generatingSessions ? "Generating..." : "Generate Next 4 Weeks"}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                        {upcomingTimetableSessions.map((session, idx) => {
+                          const { weekday, dayMonth, year } = formatSessionDateParts(session.date);
+                          const isNext = idx === 0;
+                          const isRescheduled = session.status === "rescheduled";
+                          const isCompleted = session.status === "completed";
+                          const isCancelled = session.status === "cancelled";
+
+                          const statusBadge = isRescheduled
+                            ? { bg: "#fef3c7", color: "#b45309", border: "#fde68a", label: "Rescheduled" }
+                            : isCompleted
+                            ? { bg: "#d1fae5", color: "#065f46", border: "#a7f3d0", label: "Completed" }
+                            : isCancelled
+                            ? { bg: "#fee2e2", color: "#991b1b", border: "#fecaca", label: "Cancelled" }
+                            : { bg: "#e0f2fe", color: "#0369a1", border: "#bae6fd", label: "Scheduled" };
+
+                          return (
+                            <div
+                              key={session.id}
+                              style={{
+                                background: isNext ? "linear-gradient(135deg,#f0fdfa 0%,#ffffff 100%)" : "#fff",
+                                border: isNext ? "1.5px solid #5eead4" : "1px solid #e2e8f0",
+                                borderRadius: "12px",
+                                padding: "0.85rem 1rem",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                flexWrap: "wrap",
+                                gap: "0.75rem",
+                                boxShadow: isNext ? "0 4px 14px rgba(13,148,136,0.08)" : "0 1px 3px rgba(0,0,0,0.02)",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: "0.85rem", minWidth: 0, flex: "1 1 280px" }}>
+                                <div
+                                  style={{
+                                    textAlign: "center",
+                                    padding: "0.45rem 0.7rem",
+                                    background: isNext ? "#0d9488" : "#f8fafc",
+                                    border: isNext ? "1px solid #0d9488" : "1px solid #e2e8f0",
+                                    borderRadius: "10px",
+                                    minWidth: "74px",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  <div style={{ fontSize: "0.66rem", fontWeight: 800, color: isNext ? "#ccfbf1" : "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                                    {weekday}
+                                  </div>
+                                  <div style={{ fontSize: "0.9rem", fontWeight: 800, color: isNext ? "#fff" : "#0f172a", lineHeight: 1.2 }}>
+                                    {dayMonth}
+                                  </div>
+                                  {year && (
+                                    <div style={{ fontSize: "0.63rem", fontWeight: 600, color: isNext ? "#99f6e4" : "#94a3b8" }}>
+                                      {year}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                                    <span style={{ fontWeight: 800, fontSize: "0.9rem", color: "#0f172a" }}>
+                                      {session.subject}
+                                    </span>
+                                    {isNext && (
+                                      <span style={{ fontSize: "0.65rem", fontWeight: 800, padding: "0.12rem 0.48rem", borderRadius: "20px", background: "#0d9488", color: "#fff", textTransform: "uppercase", letterSpacing: "0.03em" }}>
+                                        Next Lesson
+                                      </span>
+                                    )}
+                                    <span
+                                      style={{
+                                        fontSize: "0.68rem",
+                                        fontWeight: 700,
+                                        padding: "0.12rem 0.5rem",
+                                        borderRadius: "20px",
+                                        background: statusBadge.bg,
+                                        color: statusBadge.color,
+                                        border: `1px solid ${statusBadge.border}`,
+                                      }}
+                                    >
+                                      {statusBadge.label}
+                                    </span>
+                                  </div>
+
+                                  <div style={{ fontSize: "0.75rem", color: "#475569", marginTop: "0.28rem", display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", fontWeight: 700, color: "#0f172a" }}>
+                                      <Clock size={12} color="#64748b" /> {session.start_time?.slice(0, 5)} – {session.end_time?.slice(0, 5)}
+                                    </span>
+                                    <span style={{ color: "#cbd5e1" }}>•</span>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+                                      <GraduationCap size={13} color="#0d9488" />
+                                      <strong>{session.tutor?.name || `Tutor #${session.tutor_id}`}</strong>
+                                    </span>
+                                  </div>
+
+                                  {session.notes && (
+                                    <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.28rem", fontStyle: "italic" }}>
+                                      {session.notes}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                                {session.meeting_link && (
+                                  <a
+                                    href={session.meeting_link}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{
+                                      padding: "0.34rem 0.7rem",
+                                      background: isNext ? "linear-gradient(135deg,#16a34a,#15803d)" : "#f0fdf4",
+                                      border: isNext ? "none" : "1px solid #bbf7d0",
+                                      color: isNext ? "#fff" : "#15803d",
+                                      borderRadius: "7px",
+                                      fontSize: "0.73rem",
+                                      fontWeight: 700,
+                                      textDecoration: "none",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: "0.3rem",
+                                    }}
+                                  >
+                                    <Video size={12} /> Join Room <ExternalLink size={10} />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditSessionModal(session)}
+                                  style={{
+                                    padding: "0.34rem 0.68rem",
+                                    background: "#fff",
+                                    border: "1px solid #cbd5e1",
+                                    color: "#334155",
+                                    borderRadius: "7px",
+                                    fontSize: "0.73rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "0.25rem",
+                                  }}
+                                >
+                                  <Edit3 size={12} /> Edit
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -8032,6 +8439,8 @@ export default function AdminDashboard() {
                         const isCompleted = session.status === "completed";
                         const isCancelled = session.status === "cancelled";
                         const isRescheduled = session.status === "rescheduled";
+                        const isActiveUpcoming = isScheduled || isRescheduled;
+                        const { weekday, dayMonth, year } = formatSessionDateParts(session.date);
 
                         const pillColor = isCompleted
                           ? { bg: "#d1fae5", text: "#065f46" }
@@ -8059,11 +8468,16 @@ export default function AdminDashboard() {
                             <div style={{ display: "flex", alignItems: "center", gap: "0.85rem" }}>
                               <div style={{ textAlign: "center", padding: "0.4rem 0.65rem", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", minWidth: "75px" }}>
                                 <div style={{ fontSize: "0.68rem", fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>
-                                  {session.date ? new Date(session.date).toLocaleDateString("en-GB", { weekday: "short" }) : "Session"}
+                                  {weekday}
                                 </div>
                                 <div style={{ fontSize: "0.92rem", fontWeight: 800, color: "#0f172a" }}>
-                                  {session.date ? new Date(session.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : `ID #${session.id}`}
+                                  {session.date ? dayMonth : `ID #${session.id}`}
                                 </div>
+                                {year && (
+                                  <div style={{ fontSize: "0.62rem", fontWeight: 600, color: "#94a3b8" }}>
+                                    {year}
+                                  </div>
+                                )}
                               </div>
 
                               <div>
@@ -8099,9 +8513,9 @@ export default function AdminDashboard() {
                                   title="Join this session's meeting room"
                                   style={{
                                     padding: "0.38rem 0.8rem",
-                                    background: isScheduled ? "linear-gradient(135deg,#16a34a,#15803d)" : "#f0f9ff",
-                                    border: isScheduled ? "none" : "1px solid #bae6fd",
-                                    color: isScheduled ? "#fff" : "#0284c7",
+                                    background: isActiveUpcoming ? "linear-gradient(135deg,#16a34a,#15803d)" : "#f0f9ff",
+                                    border: isActiveUpcoming ? "none" : "1px solid #bae6fd",
+                                    color: isActiveUpcoming ? "#fff" : "#0284c7",
                                     borderRadius: "7px",
                                     fontSize: "0.75rem",
                                     fontWeight: 700,
@@ -8109,10 +8523,10 @@ export default function AdminDashboard() {
                                     display: "inline-flex",
                                     alignItems: "center",
                                     gap: "0.4rem",
-                                    boxShadow: isScheduled ? "0 2px 8px rgba(22,163,74,0.35)" : "none",
+                                    boxShadow: isActiveUpcoming ? "0 2px 8px rgba(22,163,74,0.35)" : "none",
                                   }}
                                 >
-                                  {isScheduled && (
+                                  {isActiveUpcoming && (
                                     <span style={{
                                       width: "7px",
                                       height: "7px",
@@ -8123,12 +8537,12 @@ export default function AdminDashboard() {
                                     }} />
                                   )}
                                   <Video size={13} />
-                                  {isScheduled ? "Join Meeting" : "View Meeting Link"}
+                                  {isActiveUpcoming ? "Join Meeting" : "View Meeting Link"}
                                   <ExternalLink size={11} />
                                 </a>
                               )}
 
-                              {isScheduled && (
+                              {isActiveUpcoming && (
                                 <button
                                   onClick={() => quickUpdateSessionStatus(session.id, "completed")}
                                   title="Mark session completed"
@@ -8150,7 +8564,7 @@ export default function AdminDashboard() {
                                 </button>
                               )}
 
-                              {isScheduled && (
+                              {isActiveUpcoming && (
                                 <button
                                   onClick={() => quickUpdateSessionStatus(session.id, "cancelled")}
                                   title="Cancel lesson"
@@ -8392,7 +8806,7 @@ export default function AdminDashboard() {
             {/* Modal Footer */}
             <div style={{ padding: "0.85rem 1.5rem", borderTop: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
-                Recurring Slots: <strong>{timetableSlots.length}</strong> • Generated Sessions: <strong>{calendarSessions.length}</strong>
+                Recurring Slots: <strong>{timetableSlots.length}</strong> • Upcoming Sessions: <strong>{upcomingTimetableSessions.length}</strong> • Total Sessions: <strong>{calendarSessions.length}</strong>
               </div>
               <button
                 onClick={() => setIsTimetableModalOpen(false)}

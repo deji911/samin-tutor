@@ -32,6 +32,7 @@ import {
   Paperclip,
   UserPlus,
   Ban,
+  CalendarClock,
 } from "lucide-react";
 import { getBackendApiUrl, clearAuthSession } from "../../utils/auth";
 import { API_ENDPOINTS } from "../../constants/endpoints";
@@ -78,6 +79,33 @@ type UpcomingSession = {
     name: string;
   } | null;
   tutor_name?: string;
+};
+
+type SessionChangeRequest = {
+  id: number;
+  lesson_session_id: number;
+  request_type: "reschedule" | "cancel" | string;
+  proposed_date?: string | null;
+  proposed_start_time?: string | null;
+  proposed_end_time?: string | null;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | string;
+  admin_notes?: string | null;
+  created_at?: string;
+  session?: {
+    id: number;
+    student_id?: number;
+    student_name?: string;
+    subject?: string;
+    date?: string;
+    start_time?: string;
+    end_time?: string;
+    status?: string;
+    tutor?: {
+      id?: number;
+      name: string;
+    } | null;
+  } | null;
 };
 
 type LessonReport = {
@@ -191,6 +219,7 @@ type ChatMessage = {
     id: number;
     name: string;
     role: string;
+    email?: string;
   };
   reactions?: Record<string, number> | ChatReaction[] | string[];
 };
@@ -212,12 +241,14 @@ type ChatConversation = {
     id: number;
     name: string;
     role: string;
+    email?: string;
   }[];
 };
 
 type ChatContact = {
   user_id: number | string;
   name: string;
+  email?: string;
   subject?: string;
   role?: string;
   has_existing_conversation: boolean;
@@ -264,6 +295,52 @@ type ChatReactionInput = {
   users?: { id: number; name: string }[];
 };
 
+const isSuperAdminRole = (role?: string | null) => {
+  const r = (role || "").toLowerCase().replace(/[\s_-]+/g, "");
+  return r === "superadmin" || r.includes("superadmin") || r === "super";
+};
+
+const isSuperAdminPerson = (
+  person?: { role?: string | null; name?: string | null; email?: string | null } | null
+) => {
+  if (!person) return false;
+  if (isSuperAdminRole(person.role)) return true;
+  const n = (person.name || "").trim().toLowerCase();
+  if (
+    n.includes("super admin") ||
+    n.includes("superadmin") ||
+    n.includes("super_admin") ||
+    n.includes("master admin")
+  ) {
+    return true;
+  }
+  const email = (person.email || "").trim().toLowerCase();
+  return email === "saminhometutors@gmail.com" || email === "admin@samin.edu";
+};
+
+const isGenericAdminSupportLabel = (text?: string | null) => {
+  const t = (text || "").trim().toLowerCase();
+  return (
+    t === "admin support" ||
+    t === "samin admin support" ||
+    t === "platform support" ||
+    t === "platform & account support" ||
+    t === "parent support inquiry"
+  );
+};
+
+const isRegularAdminRole = (role?: string | null) => {
+  if (isSuperAdminRole(role)) return false;
+  return (role || "").toLowerCase().trim() === "admin";
+};
+
+const isAnyAdminParticipant = (
+  person?: { role?: string | null; name?: string | null; email?: string | null } | null
+) => {
+  if (!person) return false;
+  return isRegularAdminRole(person.role) || isSuperAdminPerson(person);
+};
+
 const isChildCancelled = (child?: ChildWard | null) => {
   const status = (child?.status || "").toLowerCase().trim();
   return status === "cancelled" || status === "canceled";
@@ -292,7 +369,7 @@ export default function ParentDashboard() {
 
   const [parentUser, setParentUser] = useState<ParentUser | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "overview" | "children" | "reports" | "homework" | "attendance" | "messages"
+    "overview" | "children" | "reports" | "homework" | "attendance" | "requests" | "messages"
   >("overview");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -372,6 +449,27 @@ export default function ParentDashboard() {
 
   // Enroll new child modal state (POST /api/parent/children)
   const [isEnrollChildOpen, setIsEnrollChildOpen] = useState(false);
+
+  // Session Change Requests state (GET /api/student/change-requests & POST /api/student/sessions/{sessionId}/request-change)
+  const [changeRequests, setChangeRequests] = useState<SessionChangeRequest[]>([]);
+  const [loadingChangeRequests, setLoadingChangeRequests] = useState(false);
+  const [changeRequestModalSession, setChangeRequestModalSession] =
+    useState<UpcomingSession | null>(null);
+  const [changeRequestForm, setChangeRequestForm] = useState<{
+    request_type: "reschedule" | "cancel";
+    reason: string;
+    proposed_date: string;
+    proposed_start_time: string;
+    proposed_end_time: string;
+  }>({
+    request_type: "reschedule",
+    reason: "",
+    proposed_date: "",
+    proposed_start_time: "14:00",
+    proposed_end_time: "15:00",
+  });
+  const [changeRequestError, setChangeRequestError] = useState<string | null>(null);
+  const [isSubmittingChangeRequest, setIsSubmittingChangeRequest] = useState(false);
 
   const fetchParentPortalData = async (token: string | null, isManualRefresh = false) => {
     if (isManualRefresh) {
@@ -562,6 +660,7 @@ export default function ParentDashboard() {
           fetchChildReports(targetId, mergedChildren, 1),
           fetchChildAssignments(targetId, assignmentStatusFilter, mergedChildren),
           fetchChildAttendance(targetId, mergedChildren),
+          fetchChangeRequests(),
         ]);
       }
     } catch (err) {
@@ -894,6 +993,130 @@ export default function ParentDashboard() {
     }
   };
 
+  /* ── Fetch Guardian Session Change Requests (GET /api/student/change-requests) ── */
+  const fetchChangeRequests = async () => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+    if (!token) return;
+
+    setLoadingChangeRequests(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.STUDENT.CHANGE_REQUESTS}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data?.change_requests?.data)
+          ? data.change_requests.data
+          : Array.isArray(data?.change_requests)
+            ? data.change_requests
+            : Array.isArray(data?.data)
+              ? data.data
+              : Array.isArray(data)
+                ? data
+                : [];
+        setChangeRequests(list as SessionChangeRequest[]);
+      }
+    } catch (err) {
+      console.error("fetchChangeRequests error:", err);
+    } finally {
+      setLoadingChangeRequests(false);
+    }
+  };
+
+  const openChangeRequestModal = (sess: UpcomingSession) => {
+    setChangeRequestModalSession(sess);
+    setChangeRequestError(null);
+    setChangeRequestForm({
+      request_type: "reschedule",
+      reason: "",
+      proposed_date: sess.date || "",
+      proposed_start_time: sess.start_time ? sess.start_time.slice(0, 5) : "14:00",
+      proposed_end_time: sess.end_time ? sess.end_time.slice(0, 5) : "15:00",
+    });
+  };
+
+  /* ── Submit Guardian Session Change Request (POST /api/student/sessions/{sessionId}/request-change) ── */
+  const handleSubmitChangeRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changeRequestModalSession || isSubmittingChangeRequest) return;
+    setChangeRequestError(null);
+
+    if (!changeRequestForm.reason.trim()) {
+      setChangeRequestError("Please enter a reason for rescheduling or cancelling this lesson.");
+      return;
+    }
+
+    if (changeRequestForm.request_type === "reschedule") {
+      if (!changeRequestForm.proposed_date) {
+        setChangeRequestError("Please choose a proposed new date.");
+        return;
+      }
+      if (!changeRequestForm.proposed_start_time) {
+        setChangeRequestError("Please select a proposed start time.");
+        return;
+      }
+    }
+
+    const payload: Record<string, string> = {
+      request_type: changeRequestForm.request_type,
+      reason: changeRequestForm.reason.trim(),
+    };
+    if (changeRequestForm.request_type === "reschedule") {
+      payload.proposed_date = changeRequestForm.proposed_date;
+      payload.proposed_start_time = changeRequestForm.proposed_start_time;
+      if (changeRequestForm.proposed_end_time) {
+        payload.proposed_end_time = changeRequestForm.proposed_end_time;
+      }
+    }
+
+    setIsSubmittingChangeRequest(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const res = await fetch(
+        `${baseUrl}${API_ENDPOINTS.STUDENT.SESSION_REQUEST_CHANGE(changeRequestModalSession.id)}`,
+        {
+          method: "POST",
+          headers: getAuthHeaders(),
+          body: JSON.stringify(payload),
+        }
+      );
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const firstFieldErr =
+          data?.errors && typeof data.errors === "object"
+            ? (Object.values(data.errors).flat()[0] as string | undefined)
+            : undefined;
+        setChangeRequestError(
+          firstFieldErr || data?.message || `Unable to submit request (HTTP ${res.status}).`
+        );
+        return;
+      }
+
+      if (data?.change_request?.id) {
+        const newReq = data.change_request as SessionChangeRequest;
+        setChangeRequests((prev) => [newReq, ...prev.filter((r) => r.id !== newReq.id)]);
+      }
+
+      setChangeRequestModalSession(null);
+      showToast(
+        data?.message ||
+          "Session change request submitted successfully and is awaiting admin review."
+      );
+      await fetchChangeRequests();
+    } catch (err: unknown) {
+      setChangeRequestError(
+        err instanceof Error ? err.message : "Network error while submitting change request."
+      );
+    } finally {
+      setIsSubmittingChangeRequest(false);
+    }
+  };
+
   const handleLogout = async () => {
     setIsLoggingOut(true);
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
@@ -1099,19 +1322,24 @@ export default function ParentDashboard() {
   };
 
   /* ── Launch Directly into Chat with Contact (POST /api/chat/conversations) ── */
-  const handleLaunchContactChat = async (contact: ChatContact | { user_id: number | string; name: string; role?: string; subject?: string; has_existing_conversation?: boolean; conversation_id?: number | null }) => {
+  const handleLaunchContactChat = async (contact: ChatContact | { user_id: number | string; name: string; email?: string; role?: string; subject?: string; has_existing_conversation?: boolean; conversation_id?: number | null }) => {
     const isRecipientAdmin =
-      contact.role === "admin" ||
+      isRegularAdminRole(contact.role) ||
+      isSuperAdminPerson(contact) ||
       contact.user_id === "admin" ||
-      contact.name === "Admin Support";
+      isGenericAdminSupportLabel(contact.name);
 
-    const recipientId = isRecipientAdmin ? "admin" : contact.user_id;
+    const recipientId = isRecipientAdmin
+      ? contact.user_id && contact.user_id !== "admin"
+        ? contact.user_id
+        : "admin"
+      : contact.user_id;
     if (!recipientId) return;
 
     const existingInList = conversations.find((c) => {
       if (contact.conversation_id && c.id === contact.conversation_id) return true;
       if (isRecipientAdmin) {
-        return c.type === "parent_admin" || c.other_participants?.some((p) => p.role === "admin");
+        return c.type === "parent_admin" || c.other_participants?.some((p) => isAnyAdminParticipant(p));
       }
       return c.other_participants?.some((p) => p.id === contact.user_id);
     });
@@ -1129,13 +1357,13 @@ export default function ParentDashboard() {
       const convObj: ChatConversation = {
         id: contact.conversation_id,
         type: isRecipientAdmin ? "parent_admin" : "parent_tutor",
-        subject: contact.subject || (isRecipientAdmin ? "Admin Support" : "Direct Message"),
+        subject: contact.subject || "Direct Message",
         unread_count: 0,
         other_participants: [
           {
-            id: isRecipientAdmin ? 1 : Number(contact.user_id) || 0,
+            id: isRecipientAdmin ? (Number(contact.user_id) || 1) : Number(contact.user_id) || 0,
             name: contact.name,
-            role: isRecipientAdmin ? "admin" : "tutor",
+            role: isRecipientAdmin ? (contact.role || "admin") : "tutor",
           },
         ],
       };
@@ -1150,8 +1378,8 @@ export default function ParentDashboard() {
     try {
       const baseUrl = getBackendApiUrl();
       const bodyPayload: Record<string, string | number | undefined> = {
-        recipient_id: isRecipientAdmin ? "admin" : recipientId,
-        subject: contact.subject || (isRecipientAdmin ? "Parent Support Inquiry" : undefined),
+        recipient_id: recipientId,
+        subject: contact.subject || (isRecipientAdmin ? "Parent Inquiry" : undefined),
       };
       if (isRecipientAdmin) {
         bodyPayload.recipient_role = "admin";
@@ -1325,6 +1553,7 @@ export default function ParentDashboard() {
       void fetchParentPortalData(token);
       if (token) {
         void fetchUnreadCountStable();
+        void fetchChangeRequests();
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1336,6 +1565,10 @@ export default function ParentDashboard() {
         void fetchConversations();
         void fetchChatContacts();
         void fetchUnreadCountStable();
+      });
+    } else if (activeTab === "requests") {
+      queueMicrotask(() => {
+        void fetchChangeRequests();
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1431,6 +1664,120 @@ export default function ParentDashboard() {
     const baseUrl = getBackendApiUrl();
     const cleaned = filePath.replace(/^\/+/, "");
     return cleaned.startsWith("storage/") ? `${baseUrl}/${cleaned}` : `${baseUrl}/storage/${cleaned}`;
+  };
+
+  const getResolvedAdminEntry = () => {
+    const matchedAdminConv = conversations.find(
+      (c) =>
+        c.type === "parent_admin" ||
+        (adminSupportContact?.conversation_id && c.id === adminSupportContact.conversation_id) ||
+        c.other_participants?.some((p) => isAnyAdminParticipant(p))
+    );
+
+    const adminInContacts = chatContacts.find(
+      (c) => isRegularAdminRole(c.role) && !isSuperAdminPerson(c) && !isGenericAdminSupportLabel(c.name)
+    );
+
+    const adminParticipants = (matchedAdminConv?.other_participants || []).filter(
+      (p) => !isSuperAdminPerson(p) && !isGenericAdminSupportLabel(p.name)
+    );
+    const adminParticipant =
+      adminParticipants.find((p) => isRegularAdminRole(p.role)) ||
+      (matchedAdminConv?.type === "parent_admin" ? adminParticipants[0] : undefined);
+
+    const anyConvAdminParticipant = conversations
+      .flatMap((c) => c.other_participants || [])
+      .find(
+        (p) =>
+          isRegularAdminRole(p.role) &&
+          !isSuperAdminPerson(p) &&
+          !isGenericAdminSupportLabel(p.name)
+      );
+
+    const senderNameFromMessages =
+      activeConversation?.id === matchedAdminConv?.id
+        ? messages.find(
+            (m) =>
+              isRegularAdminRole(m.sender?.role) &&
+              !isSuperAdminPerson(m.sender) &&
+              !isGenericAdminSupportLabel(m.sender?.name)
+          )?.sender?.name
+        : undefined;
+
+    const latestAdminSenderName =
+      matchedAdminConv?.latest_message?.sender_name &&
+      matchedAdminConv.latest_message.sender_name !== parentUser?.name &&
+      !isSuperAdminPerson({ name: matchedAdminConv.latest_message.sender_name }) &&
+      !isGenericAdminSupportLabel(matchedAdminConv.latest_message.sender_name)
+        ? matchedAdminConv.latest_message.sender_name
+        : undefined;
+
+    const supportContactCandidate =
+      adminSupportContact &&
+      !isSuperAdminPerson(adminSupportContact) &&
+      !isGenericAdminSupportLabel(adminSupportContact.name)
+        ? adminSupportContact.name
+        : undefined;
+
+    const candidateNames = [
+      adminParticipant?.name,
+      adminInContacts?.name,
+      anyConvAdminParticipant?.name,
+      supportContactCandidate,
+      senderNameFromMessages,
+      latestAdminSenderName,
+    ];
+    const resolvedName =
+      candidateNames.find(
+        (n) =>
+          typeof n === "string" &&
+          n.trim().length > 0 &&
+          !isGenericAdminSupportLabel(n) &&
+          !isSuperAdminPerson({ name: n })
+      ) || "Admin";
+
+    const safeSupportContact =
+      adminSupportContact && !isSuperAdminPerson(adminSupportContact) ? adminSupportContact : null;
+
+    const adminContact: ChatContact = safeSupportContact
+      ? { ...safeSupportContact, name: resolvedName, role: "admin" }
+      : adminInContacts
+      ? { ...adminInContacts, name: resolvedName, role: "admin" }
+      : {
+          user_id: adminParticipant?.id ?? "admin",
+          name: resolvedName,
+          role: "admin",
+          subject: "Administrator",
+          has_existing_conversation: Boolean(matchedAdminConv),
+          conversation_id: matchedAdminConv?.id || null,
+        };
+
+    return { adminContact, matchedAdminConv, resolvedName };
+  };
+
+  const resolveConversationDisplayName = (conv: ChatConversation) => {
+    const { resolvedName } = getResolvedAdminEntry();
+    const isAdminConv =
+      conv.type === "parent_admin" || conv.other_participants?.some((p) => isAnyAdminParticipant(p));
+    if (isAdminConv) {
+      const nonSuperAdminParticipant = (conv.other_participants || []).find(
+        (p) =>
+          !isSuperAdminPerson(p) &&
+          !isGenericAdminSupportLabel(p.name) &&
+          (isRegularAdminRole(p.role) || conv.type === "parent_admin")
+      );
+      return nonSuperAdminParticipant?.name || resolvedName;
+    }
+    const participantName = conv.other_participants?.[0]?.name;
+    return participantName || conv.subject || "Chat";
+  };
+
+  const cleanConversationSubject = (subj?: string | null) => {
+    if (!subj) return "Direct Message Thread";
+    if (isGenericAdminSupportLabel(subj) || isSuperAdminPerson({ name: subj })) {
+      return "Direct Message Thread";
+    }
+    return subj;
   };
 
   const allSubjects = Array.from(new Set(children.flatMap((c) => c.subjects || [])));
@@ -1550,6 +1897,13 @@ export default function ParentDashboard() {
                 typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
 
               if (
+                urlLower.includes("change") ||
+                urlLower.includes("reschedule") ||
+                typeLower.includes("change")
+              ) {
+                setActiveTab("requests");
+                fetchChangeRequests();
+              } else if (
                 urlLower.includes("homework") ||
                 urlLower.includes("assignment") ||
                 typeLower.includes("assignment")
@@ -1767,7 +2121,7 @@ export default function ParentDashboard() {
                   Welcome, {parentUser?.name || "Guardian"}
                 </h1>
                 <p style={{ color: "#64748b", fontSize: "0.85rem", margin: "0.25rem 0 0" }}>
-                  No linked students found yet. Enroll a child or contact Admin Support to link an existing student.
+                  No linked students found yet. Enroll a child or contact an administrator to link an existing student.
                 </p>
               </>
             ) : currentChild ? (
@@ -2025,6 +2379,15 @@ export default function ParentDashboard() {
                 badge: attendancesTotal || attendances.length,
               },
               {
+                key: "requests",
+                label: "Change Requests",
+                icon: CalendarClock,
+                badge:
+                  changeRequests.filter((cr) => cr.status === "pending").length > 0
+                    ? changeRequests.filter((cr) => cr.status === "pending").length
+                    : changeRequests.length,
+              },
+              {
                 key: "messages",
                 label: "Messages",
                 icon: MessageSquare,
@@ -2230,29 +2593,87 @@ export default function ParentDashboard() {
                             </p>
                           </div>
 
-                          {sess.meeting_link && (
-                            <a
-                              href={sess.meeting_link}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              style={{
-                                padding: "0.5rem 0.95rem",
-                                background: "#f0fdfa",
-                                border: "1px solid #0d9488",
-                                color: "#0f766e",
-                                borderRadius: "8px",
-                                fontWeight: 700,
-                                fontSize: "0.8rem",
-                                textDecoration: "none",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "0.35rem",
-                              }}
-                            >
-                              <Video size={14} />
-                              <span>Join Lesson Room</span>
-                            </a>
-                          )}
+                          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                            {sess.meeting_link && (
+                              <a
+                                href={sess.meeting_link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  padding: "0.5rem 0.95rem",
+                                  background: "#f0fdfa",
+                                  border: "1px solid #0d9488",
+                                  color: "#0f766e",
+                                  borderRadius: "8px",
+                                  fontWeight: 700,
+                                  fontSize: "0.8rem",
+                                  textDecoration: "none",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "0.35rem",
+                                }}
+                              >
+                                <Video size={14} />
+                                <span>Join Lesson Room</span>
+                              </a>
+                            )}
+
+                            {(() => {
+                              const pendingReq = changeRequests.find(
+                                (cr) => cr.lesson_session_id === sess.id && cr.status === "pending"
+                              );
+                              const sessStatus = (sess.status || "").toLowerCase();
+                              if (pendingReq) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab("requests")}
+                                    style={{
+                                      padding: "0.48rem 0.85rem",
+                                      background: "#fffbeb",
+                                      border: "1px solid #fde68a",
+                                      color: "#b45309",
+                                      borderRadius: "8px",
+                                      fontWeight: 700,
+                                      fontSize: "0.78rem",
+                                      cursor: "pointer",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: "0.35rem",
+                                    }}
+                                  >
+                                    <CalendarClock size={14} />
+                                    <span>Change Pending</span>
+                                  </button>
+                                );
+                              }
+                              if (sessStatus !== "cancelled" && sessStatus !== "completed") {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => openChangeRequestModal(sess)}
+                                    style={{
+                                      padding: "0.48rem 0.85rem",
+                                      background: "#ffffff",
+                                      border: "1px solid #cbd5e1",
+                                      color: "#334155",
+                                      borderRadius: "8px",
+                                      fontWeight: 600,
+                                      fontSize: "0.78rem",
+                                      cursor: "pointer",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: "0.35rem",
+                                    }}
+                                  >
+                                    <CalendarClock size={14} color="#0d9488" />
+                                    <span>Request Change</span>
+                                  </button>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </div>
                         </div>
                       );
                     })}
@@ -3634,6 +4055,233 @@ export default function ParentDashboard() {
               )}
             </div>
           )}
+
+          {/* ── 6. Session Change Requests Tab (GET /api/student/change-requests) ── */}
+          {activeTab === "requests" && (
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "0.9rem",
+                  flexWrap: "wrap",
+                  gap: "0.75rem",
+                }}
+              >
+                <div>
+                  <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Session Reschedule &amp; Cancellation Requests
+                  </h2>
+                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0.15rem 0 0" }}>
+                    Track reschedule and cancellation requests you have submitted for upcoming lessons.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchChangeRequests()}
+                  disabled={loadingChangeRequests}
+                  style={{
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    color: "#334155",
+                    borderRadius: "8px",
+                    padding: "0.42rem 0.78rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    cursor: loadingChangeRequests ? "wait" : "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
+                  }}
+                >
+                  <RefreshCw size={13} className={loadingChangeRequests ? "spin" : ""} />
+                  <span>Refresh Requests</span>
+                </button>
+              </div>
+
+              {(() => {
+                const visibleRequests =
+                  selectedChildId === "all"
+                    ? changeRequests
+                    : changeRequests.filter((req) => {
+                        if (req.session?.student_id) {
+                          return req.session.student_id === selectedChildId;
+                        }
+                        if (req.session?.student_name && currentChild) {
+                          return req.session.student_name === currentChild.student_name;
+                        }
+                        return sessions.some(
+                          (s) =>
+                            s.id === req.lesson_session_id &&
+                            (s.student_id === selectedChildId ||
+                              (!s.student_id &&
+                                currentChild &&
+                                s.student_name === currentChild.student_name))
+                        );
+                      });
+
+                if (loadingChangeRequests && visibleRequests.length === 0) {
+                  return (
+                    <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                      <RefreshCw
+                        size={20}
+                        className="spin"
+                        style={{ margin: "0 auto 0.5rem", display: "block", color: "#0d9488" }}
+                      />
+                      Loading change requests…
+                    </div>
+                  );
+                }
+
+                if (visibleRequests.length === 0) {
+                  return (
+                    <div style={{ ...cardStyle, padding: "2.25rem", textAlign: "center", color: "#64748b" }}>
+                      <CalendarClock
+                        size={26}
+                        color="#94a3b8"
+                        style={{ margin: "0 auto 0.5rem", display: "block" }}
+                      />
+                      <div style={{ fontWeight: 700, color: "#334155", marginBottom: "0.2rem" }}>
+                        No change requests submitted yet
+                      </div>
+                      <div style={{ fontSize: "0.82rem" }}>
+                        Use <strong>Request Change</strong> on any upcoming lesson to ask an administrator to reschedule or cancel it.
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div style={{ display: "grid", gap: "0.8rem" }}>
+                    {visibleRequests.map((req) => {
+                      const reqStatus = (req.status || "pending").toLowerCase();
+                      const reqType = (req.request_type || "reschedule").toLowerCase();
+                      const badgeColors =
+                        reqStatus === "approved"
+                          ? { bg: "#ecfdf5", border: "#a7f3d0", color: "#047857" }
+                          : reqStatus === "rejected"
+                            ? { bg: "#fef2f2", border: "#fecaca", color: "#b91c1c" }
+                            : { bg: "#fffbeb", border: "#fde68a", color: "#b45309" };
+
+                      const matchedSession =
+                        req.session ||
+                        sessions.find((s) => s.id === req.lesson_session_id) ||
+                        null;
+
+                      return (
+                        <div key={req.id} style={{ ...cardStyle, padding: "1.1rem 1.25rem" }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "flex-start",
+                              flexWrap: "wrap",
+                              gap: "0.75rem",
+                              marginBottom: "0.55rem",
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.45rem" }}>
+                              <span
+                                style={{
+                                  fontSize: "0.7rem",
+                                  fontWeight: 700,
+                                  textTransform: "uppercase",
+                                  padding: "0.16rem 0.52rem",
+                                  borderRadius: "5px",
+                                  background: reqType === "cancel" ? "#fef2f2" : "#f0f9ff",
+                                  border: reqType === "cancel" ? "1px solid #fecaca" : "1px solid #bae6fd",
+                                  color: reqType === "cancel" ? "#b91c1c" : "#0369a1",
+                                }}
+                              >
+                                {reqType === "cancel" ? "Cancellation" : "Reschedule"}
+                              </span>
+                              {matchedSession?.subject && (
+                                <span style={{ fontWeight: 700, fontSize: "0.94rem", color: "#0f172a" }}>
+                                  {matchedSession.subject}
+                                </span>
+                              )}
+                              {matchedSession?.date && (
+                                <span style={{ fontSize: "0.78rem", color: "#64748b" }}>
+                                  &bull; Original: {formatDisplayDate(matchedSession.date)}
+                                  {matchedSession.start_time
+                                    ? ` (${formatShortTime(matchedSession.start_time)}–${formatShortTime(matchedSession.end_time)})`
+                                    : ""}
+                                </span>
+                              )}
+                            </div>
+
+                            <span
+                              style={{
+                                fontSize: "0.72rem",
+                                fontWeight: 700,
+                                textTransform: "capitalize",
+                                padding: "0.18rem 0.58rem",
+                                borderRadius: "999px",
+                                background: badgeColors.bg,
+                                border: `1px solid ${badgeColors.border}`,
+                                color: badgeColors.color,
+                              }}
+                            >
+                              {reqStatus}
+                            </span>
+                          </div>
+
+                          {matchedSession?.tutor?.name && (
+                            <div style={{ fontSize: "0.8rem", color: "#64748b", marginBottom: "0.45rem" }}>
+                              Tutor: <strong style={{ color: "#334155" }}>{matchedSession.tutor.name}</strong>
+                            </div>
+                          )}
+
+                          {reqType === "reschedule" && req.proposed_date && (
+                            <div
+                              style={{
+                                background: "#f0fdfa",
+                                border: "1px solid #99f6e4",
+                                borderRadius: "8px",
+                                padding: "0.52rem 0.78rem",
+                                fontSize: "0.8rem",
+                                color: "#0f766e",
+                                marginBottom: "0.55rem",
+                                fontWeight: 600,
+                              }}
+                            >
+                              Proposed New Time: {formatDisplayDate(req.proposed_date)}
+                              {req.proposed_start_time
+                                ? ` • ${formatShortTime(req.proposed_start_time)}${
+                                    req.proposed_end_time ? ` - ${formatShortTime(req.proposed_end_time)}` : ""
+                                  }`
+                                : ""}
+                            </div>
+                          )}
+
+                          <div style={{ fontSize: "0.83rem", color: "#334155", lineHeight: 1.5 }}>
+                            <strong>Reason:</strong> {req.reason}
+                          </div>
+
+                          {req.admin_notes && (
+                            <div
+                              style={{
+                                marginTop: "0.6rem",
+                                background: "#f8fafc",
+                                borderLeft: "3px solid #0d9488",
+                                padding: "0.52rem 0.8rem",
+                                borderRadius: "0 6px 6px 0",
+                                fontSize: "0.8rem",
+                                color: "#475569",
+                              }}
+                            >
+                              <strong>Admin Note:</strong> {req.admin_notes}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </div>
 
         {/* ── 6. Messages & Support Tab (Classic Light Chat Layout) ── */}
@@ -3720,26 +4368,7 @@ export default function ParentDashboard() {
                     <p style={{ fontSize: "0.8rem", margin: 0 }}>Loading tutors &amp; messages…</p>
                   </div>
                 ) : (() => {
-                  const adminContact: ChatContact = adminSupportContact || {
-                    user_id: "admin",
-                    name: "Admin Support",
-                    role: "admin",
-                    subject: "Platform Support",
-                    has_existing_conversation: conversations.some(
-                      (c) => c.type === "parent_admin" || c.other_participants?.some((p) => p.role === "admin")
-                    ),
-                    conversation_id:
-                      conversations.find(
-                        (c) => c.type === "parent_admin" || c.other_participants?.some((p) => p.role === "admin")
-                      )?.id || null,
-                  };
-
-                  const matchedAdminConv = conversations.find(
-                    (c) =>
-                      c.type === "parent_admin" ||
-                      (adminContact.conversation_id && c.id === adminContact.conversation_id) ||
-                      c.other_participants?.some((p) => p.role === "admin")
-                  );
+                  const { adminContact, matchedAdminConv, resolvedName } = getResolvedAdminEntry();
 
                   const adminItem = {
                     key: "contact-admin-support",
@@ -3747,42 +4376,49 @@ export default function ParentDashboard() {
                     contact: adminContact,
                     conversation: matchedAdminConv || null,
                     hasHistory: Boolean(adminContact.has_existing_conversation || matchedAdminConv),
-                    name: "Admin Support",
-                    subject: "Platform & Account Support",
-                    subtitle: matchedAdminConv?.latest_message?.body || "Direct line to Samin Admin Support",
+                    name: resolvedName,
+                    subject:
+                      adminContact.subject &&
+                      !isGenericAdminSupportLabel(adminContact.subject) &&
+                      !isSuperAdminPerson({ name: adminContact.subject })
+                        ? adminContact.subject
+                        : "Administrator",
+                    subtitle: matchedAdminConv?.latest_message?.body || "Send a direct message",
                     unread_count: matchedAdminConv?.unread_count || 0,
                     last_message_at:
                       matchedAdminConv?.last_message_at || matchedAdminConv?.latest_message?.created_at || null,
                     isAdmin: true,
                   };
 
-                  const tutorItems = chatContacts.map((contact) => {
-                    const matchedConv = conversations.find((c) => {
-                      if (contact.conversation_id && c.id === contact.conversation_id) return true;
-                      return c.other_participants?.some((p) => p.id === contact.user_id);
-                    });
+                  const tutorItems = chatContacts
+                    .filter((c) => !isAnyAdminParticipant(c))
+                    .map((contact) => {
+                      const matchedConv = conversations.find((c) => {
+                        if (contact.conversation_id && c.id === contact.conversation_id) return true;
+                        return c.other_participants?.some((p) => p.id === contact.user_id);
+                      });
 
-                    return {
-                      key: `tutor-${contact.user_id}`,
-                      id: contact.conversation_id || matchedConv?.id || null,
-                      contact,
-                      conversation: matchedConv || null,
-                      hasHistory: Boolean(contact.has_existing_conversation || matchedConv),
-                      name: contact.name,
-                      subject: contact.subject || "Assigned Tutor",
-                      subtitle: matchedConv?.latest_message?.body
-                        ? matchedConv.latest_message.body
-                        : matchedConv?.subject
-                          ? matchedConv.subject
-                          : contact.subject
-                            ? `Tutor • ${contact.subject}`
-                            : "Assigned Tutor",
-                      unread_count: matchedConv?.unread_count || 0,
-                      last_message_at:
-                        matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
-                      isAdmin: false,
-                    };
-                  });
+                      return {
+                        key: `tutor-${contact.user_id}`,
+                        id: contact.conversation_id || matchedConv?.id || null,
+                        contact,
+                        conversation: matchedConv || null,
+                        hasHistory: Boolean(contact.has_existing_conversation || matchedConv),
+                        name: contact.name,
+                        subject: contact.subject || "Assigned Tutor",
+                        subtitle: matchedConv?.latest_message?.body
+                          ? matchedConv.latest_message.body
+                          : matchedConv?.subject && !isGenericAdminSupportLabel(matchedConv.subject)
+                            ? matchedConv.subject
+                            : contact.subject
+                              ? `Tutor • ${contact.subject}`
+                              : "Assigned Tutor",
+                        unread_count: matchedConv?.unread_count || 0,
+                        last_message_at:
+                          matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
+                        isAdmin: false,
+                      };
+                    });
 
                   const otherConvItems = conversations
                     .filter((c) => {
@@ -3790,7 +4426,7 @@ export default function ParentDashboard() {
                       if (
                         c.id === adminItem.id ||
                         c.type === "parent_admin" ||
-                        c.other_participants?.some((p) => p.role === "admin")
+                        c.other_participants?.some((p) => isAnyAdminParticipant(p))
                       ) {
                         return false;
                       }
@@ -3803,8 +4439,8 @@ export default function ParentDashboard() {
                       conversation: c,
                       hasHistory: true,
                       name: c.other_participants?.[0]?.name || "Conversation",
-                      subject: c.subject,
-                      subtitle: c.latest_message?.body || c.subject || "Direct Message",
+                      subject: cleanConversationSubject(c.subject),
+                      subtitle: c.latest_message?.body || cleanConversationSubject(c.subject),
                       unread_count: c.unread_count || 0,
                       last_message_at: c.last_message_at || c.latest_message?.created_at || null,
                       isAdmin: false,
@@ -3987,7 +4623,7 @@ export default function ParentDashboard() {
                     Select a Conversation
                   </h3>
                   <p style={{ fontSize: "0.82rem", color: "#64748b", maxWidth: "360px", margin: 0, lineHeight: 1.5 }}>
-                    Choose your child&apos;s assigned tutor or Admin Support to discuss progress, schedule queries, or lesson materials.
+                    Choose your child&apos;s assigned tutor or administrator to discuss progress, schedule queries, or lesson materials.
                   </p>
                 </div>
               ) : (
@@ -4026,9 +4662,7 @@ export default function ParentDashboard() {
                       <div>
                         <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
                           <span style={{ fontSize: "0.86rem", fontWeight: 700, color: "#0f172a" }}>
-                            {activeConversation.other_participants?.[0]?.name ||
-                              activeConversation.subject ||
-                              "Chat"}
+                            {resolveConversationDisplayName(activeConversation)}
                           </span>
                           <span
                             style={{
@@ -4047,11 +4681,11 @@ export default function ParentDashboard() {
                                 activeConversation.type === "parent_admin" ? "#0369a1" : "#0f766e",
                             }}
                           >
-                            {activeConversation.type === "parent_admin" ? "Admin Support" : "Tutor"}
+                            {activeConversation.type === "parent_admin" ? "Admin" : "Tutor"}
                           </span>
                         </div>
                         <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
-                          {activeConversation.subject || "Direct Message Thread"}
+                          {cleanConversationSubject(activeConversation.subject)}
                         </span>
                       </div>
                     </div>
@@ -4107,6 +4741,12 @@ export default function ParentDashboard() {
                       messages.map((msg) => {
                         const isOwn = msg.sender?.role === "parent";
                         const canModify = isOwn && !msg.is_deleted;
+                        const { resolvedName: resolvedAdminSenderName } = getResolvedAdminEntry();
+                        const senderDisplayName = isOwn
+                          ? "You"
+                          : isSuperAdminPerson(msg.sender) || isGenericAdminSupportLabel(msg.sender?.name)
+                            ? resolvedAdminSenderName
+                            : msg.sender?.name || "Participant";
 
                         return (
                           <div
@@ -4130,7 +4770,7 @@ export default function ParentDashboard() {
                               }}
                             >
                               <span style={{ fontWeight: 700, color: isOwn ? "#0d9488" : "#334155" }}>
-                                {isOwn ? "You" : msg.sender?.name || "Participant"}
+                                {senderDisplayName}
                               </span>
                               <span>•</span>
                               <span>
@@ -4445,7 +5085,7 @@ export default function ParentDashboard() {
                     Start New Conversation
                   </h3>
                   <p style={{ fontSize: "0.76rem", color: "#64748b", margin: "0.18rem 0 0" }}>
-                    Select your child&apos;s tutor or Admin Support to message.
+                    Select your child&apos;s tutor or administrator to message.
                   </p>
                 </div>
                 <button
@@ -4485,23 +5125,19 @@ export default function ParentDashboard() {
 
               <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", maxHeight: "300px", overflowY: "auto" }}>
                 {(() => {
-                  const adminContact: ChatContact = adminSupportContact || {
-                    user_id: "admin",
-                    name: "Admin Support",
-                    role: "admin",
-                    subject: "Platform Support",
-                    has_existing_conversation: false,
-                    conversation_id: null,
-                  };
+                  const { adminContact } = getResolvedAdminEntry();
 
-                  const allContacts = [adminContact, ...chatContacts].filter((c) =>
+                  const allContacts = [
+                    adminContact,
+                    ...chatContacts.filter((c) => !isAnyAdminParticipant(c)),
+                  ].filter((c) =>
                     contactModalSearch
                       ? c.name.toLowerCase().includes(contactModalSearch.toLowerCase())
                       : true
                   );
 
                   return allContacts.map((contact) => {
-                    const isAdmin = contact.role === "admin" || contact.user_id === "admin";
+                    const isAdmin = isAnyAdminParticipant(contact) || contact.user_id === "admin";
                     const isLaunching = launchingChatId === contact.user_id;
 
                     return (
@@ -4541,7 +5177,7 @@ export default function ParentDashboard() {
                               {contact.name}
                             </div>
                             <div style={{ fontSize: "0.72rem", color: "#64748b" }}>
-                              {isAdmin ? "Samin Admin Support" : contact.subject || "Assigned Tutor"}
+                              {isAdmin ? "Administrator" : contact.subject || "Assigned Tutor"}
                             </div>
                           </div>
                         </div>
@@ -4856,6 +5492,311 @@ export default function ParentDashboard() {
             getAuthHeaders={getAuthHeaders}
             onEnrolled={handleChildEnrolled}
           />
+        )}
+
+        {/* ── Request Session Change Modal (POST /api/student/sessions/{sessionId}/request-change) ── */}
+        {changeRequestModalSession && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(15, 23, 42, 0.5)",
+              backdropFilter: "blur(3px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 1100,
+              padding: "1rem",
+            }}
+            onClick={() => !isSubmittingChangeRequest && setChangeRequestModalSession(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "14px",
+                width: "100%",
+                maxWidth: "480px",
+                padding: "1.5rem",
+                boxShadow: "0 20px 45px -12px rgba(15, 23, 42, 0.22)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: "1rem",
+                  marginBottom: "1rem",
+                  paddingBottom: "0.85rem",
+                  borderBottom: "1px solid #f1f5f9",
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                      color: "#0d9488",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      marginBottom: "0.2rem",
+                    }}
+                  >
+                    <CalendarClock size={14} />
+                    <span>Lesson Change Request</span>
+                  </div>
+                  <h3 style={{ fontSize: "1.08rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    {changeRequestModalSession.subject}
+                  </h3>
+                  <p style={{ fontSize: "0.78rem", color: "#64748b", margin: "0.2rem 0 0" }}>
+                    Current slot: {formatDisplayDate(changeRequestModalSession.date)} &bull;{" "}
+                    {formatShortTime(changeRequestModalSession.start_time)} -{" "}
+                    {formatShortTime(changeRequestModalSession.end_time)}
+                    {changeRequestModalSession.student_name
+                      ? ` • ${changeRequestModalSession.student_name}`
+                      : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmittingChangeRequest}
+                  onClick={() => setChangeRequestModalSession(null)}
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: "8px",
+                    padding: "0.3rem",
+                    color: "#64748b",
+                    cursor: "pointer",
+                    display: "flex",
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {changeRequestError && (
+                <div
+                  style={{
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    borderRadius: "8px",
+                    padding: "0.65rem 0.85rem",
+                    color: "#b91c1c",
+                    fontSize: "0.82rem",
+                    marginBottom: "1rem",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.45rem",
+                  }}
+                >
+                  <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                  <span>{changeRequestError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitChangeRequest} style={{ display: "flex", flexDirection: "column", gap: "0.95rem" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
+                    Request Type
+                  </label>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+                    {(
+                      [
+                        { value: "reschedule", label: "Reschedule Lesson" },
+                        { value: "cancel", label: "Cancel Lesson" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = changeRequestForm.request_type === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            setChangeRequestForm((p) => ({ ...p, request_type: opt.value }))
+                          }
+                          style={{
+                            padding: "0.52rem 0.75rem",
+                            borderRadius: "8px",
+                            border: active
+                              ? opt.value === "cancel"
+                                ? "1px solid #dc2626"
+                                : "1px solid #0d9488"
+                              : "1px solid #cbd5e1",
+                            background: active
+                              ? opt.value === "cancel"
+                                ? "#fef2f2"
+                                : "#f0fdfa"
+                              : "#ffffff",
+                            color: active
+                              ? opt.value === "cancel"
+                                ? "#b91c1c"
+                                : "#0f766e"
+                              : "#475569",
+                            fontSize: "0.8rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {changeRequestForm.request_type === "reschedule" && (
+                  <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr", gap: "0.6rem" }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: "#334155", marginBottom: "0.3rem" }}>
+                        Proposed Date *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={changeRequestForm.proposed_date}
+                        onChange={(e) =>
+                          setChangeRequestForm((p) => ({ ...p, proposed_date: e.target.value }))
+                        }
+                        style={{
+                          width: "100%",
+                          padding: "0.52rem 0.6rem",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: "#0f172a",
+                          fontSize: "0.82rem",
+                          outline: "none",
+                          boxSizing: "border-box",
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: "#334155", marginBottom: "0.3rem" }}>
+                        Start Time *
+                      </label>
+                      <input
+                        type="time"
+                        required
+                        value={changeRequestForm.proposed_start_time}
+                        onChange={(e) =>
+                          setChangeRequestForm((p) => ({ ...p, proposed_start_time: e.target.value }))
+                        }
+                        style={{
+                          width: "100%",
+                          padding: "0.52rem 0.6rem",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: "#0f172a",
+                          fontSize: "0.82rem",
+                          outline: "none",
+                          boxSizing: "border-box",
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: "#334155", marginBottom: "0.3rem" }}>
+                        End Time
+                      </label>
+                      <input
+                        type="time"
+                        value={changeRequestForm.proposed_end_time}
+                        onChange={(e) =>
+                          setChangeRequestForm((p) => ({ ...p, proposed_end_time: e.target.value }))
+                        }
+                        style={{
+                          width: "100%",
+                          padding: "0.52rem 0.6rem",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: "#0f172a",
+                          fontSize: "0.82rem",
+                          outline: "none",
+                          boxSizing: "border-box",
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
+                    Reason *
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={changeRequestForm.reason}
+                    onChange={(e) =>
+                      setChangeRequestForm((p) => ({ ...p, reason: e.target.value }))
+                    }
+                    placeholder="e.g. Family travel on Saturday"
+                    style={{
+                      width: "100%",
+                      padding: "0.58rem 0.8rem",
+                      borderRadius: "8px",
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      color: "#0f172a",
+                      fontSize: "0.84rem",
+                      fontFamily: "inherit",
+                      resize: "vertical",
+                      outline: "none",
+                      boxSizing: "border-box",
+                    }}
+                  />
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", marginTop: "0.25rem" }}>
+                  <button
+                    type="button"
+                    disabled={isSubmittingChangeRequest}
+                    onClick={() => setChangeRequestModalSession(null)}
+                    style={{
+                      padding: "0.52rem 1rem",
+                      borderRadius: "8px",
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      color: "#475569",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      cursor: isSubmittingChangeRequest ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingChangeRequest}
+                    style={{
+                      padding: "0.52rem 1.15rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      background:
+                        changeRequestForm.request_type === "cancel" ? "#dc2626" : "#0d9488",
+                      color: "#ffffff",
+                      fontSize: "0.82rem",
+                      fontWeight: 700,
+                      cursor: isSubmittingChangeRequest ? "wait" : "pointer",
+                      opacity: isSubmittingChangeRequest ? 0.75 : 1,
+                    }}
+                  >
+                    {isSubmittingChangeRequest
+                      ? "Submitting..."
+                      : changeRequestForm.request_type === "cancel"
+                        ? "Submit Cancellation"
+                        : "Submit Reschedule"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
       </div>
     </div>
