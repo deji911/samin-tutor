@@ -173,7 +173,7 @@ type ChangeRequest = {
   id: number;
   lesson_session_id: number;
   requested_by?: number;
-  request_type: "reschedule" | "cancel" | string;
+  request_type: "reschedule" | "cancellation" | string;
   proposed_date?: string;
   proposed_start_time?: string;
   proposed_end_time?: string;
@@ -323,6 +323,55 @@ type ChatMessage = {
   reactions?: Record<string, number> | ChatReaction[] | { emoji: string; user_id: number }[];
 };
 
+const isSuperAdminRole = (role?: string | null) => {
+  const r = (role || "").toLowerCase().replace(/[\s_-]+/g, "");
+  return r === "superadmin" || r.includes("superadmin") || r === "super";
+};
+
+const isSuperAdminPerson = (
+  person?: { role?: string | null; name?: string | null; email?: string | null } | null
+) => {
+  if (!person) return false;
+  if (isSuperAdminRole(person.role)) return true;
+  const n = (person.name || "").trim().toLowerCase();
+  if (
+    n.includes("super admin") ||
+    n.includes("superadmin") ||
+    n.includes("super_admin") ||
+    n.includes("master admin") ||
+    n.includes("developer team")
+  ) {
+    return true;
+  }
+  const email = (person.email || "").trim().toLowerCase();
+  return email === "saminhometutors@gmail.com" || email === "admin@samin.edu";
+};
+
+const isGenericAdminSupportLabel = (text?: string | null) => {
+  const t = (text || "").trim().toLowerCase();
+  return (
+    t === "admin support" ||
+    t === "samin admin support" ||
+    t === "platform support" ||
+    t === "platform & lesson support" ||
+    t === "platform & account support" ||
+    t === "direct line to samin admin support"
+  );
+};
+
+const isRegularAdminRole = (role?: string | null) => {
+  if (isSuperAdminRole(role)) return false;
+  const r = (role || "").toLowerCase().trim();
+  return r === "admin" || r === "administrator" || r === "staff" || r === "coordinator" || r === "support";
+};
+
+const isAnyAdminParticipant = (
+  person?: { role?: string | null; name?: string | null; email?: string | null } | null
+) => {
+  if (!person) return false;
+  return isRegularAdminRole(person.role) || isSuperAdminPerson(person);
+};
+
 const statusStyle: Record<string, { bg: string; color: string; border: string; label: string }> = {
   scheduled: { bg: "#eff6ff", color: "#1d4ed8", border: "#bfdbfe", label: "Scheduled" },
   completed: { bg: "#ecfdf5", color: "#065f46", border: "#a7f3d0", label: "Completed" },
@@ -438,7 +487,7 @@ export default function TutorDashboard() {
   const [changeRequestFilter, setChangeRequestFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [changeRequestModalSession, setChangeRequestModalSession] = useState<UpcomingSession | null>(null);
   const [changeRequestForm, setChangeRequestForm] = useState({
-    request_type: "reschedule" as "reschedule" | "cancel",
+    request_type: "reschedule" as "reschedule" | "cancellation",
     reason: "",
     proposed_date: "",
     proposed_start_time: "10:00",
@@ -481,6 +530,7 @@ export default function TutorDashboard() {
   const [chatContacts, setChatContacts] = useState<ChatContact[]>([]);
   const [loadingChatContacts, setLoadingChatContacts] = useState(false);
   const [adminSupportContact, setAdminSupportContact] = useState<any | null>(null);
+  const [resolvedAdminNameHint, setResolvedAdminNameHint] = useState<string | null>(null);
   const [activeConversation, setActiveConversation] = useState<ChatConversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -1169,6 +1219,18 @@ export default function TutorDashboard() {
     }
   };
 
+  const pickValidAdminName = (...candidates: (string | null | undefined)[]): string | null => {
+    const found = candidates.find(
+      (n) =>
+        typeof n === "string" &&
+        n.trim().length > 0 &&
+        n.trim().toLowerCase() !== "admin" &&
+        !isGenericAdminSupportLabel(n) &&
+        !isSuperAdminPerson({ name: n })
+    );
+    return found ? found.trim() : null;
+  };
+
   /* ── Fetch Chat Conversations (GET /api/chat/conversations) ── */
   const fetchConversations = async () => {
     setLoadingConversations(true);
@@ -1185,6 +1247,70 @@ export default function TutorDashboard() {
               ? data.data
               : [];
         setConversations(list);
+
+        // Extract any regular admin name across conversations / participants / latest_message
+        const participantCandidate = list
+          .flatMap((c: any) => [...(c.other_participants || []), ...(c.participants || [])])
+          .find((p: any) => isRegularAdminRole(p?.role) && !isSuperAdminPerson(p) && !isGenericAdminSupportLabel(p?.name));
+        const latestMsgAdminName = list
+          .filter((c: any) => isPureAdminConversation(c))
+          .map((c: any) =>
+            c.latest_message?.sender && !isSuperAdminPerson(c.latest_message.sender)
+              ? c.latest_message.sender.name
+              : c.latest_message?.sender_name
+          )
+          .find((n: any) => n && n !== tutorProfile?.name && !isSuperAdminPerson({ name: n }) && !isGenericAdminSupportLabel(n));
+
+        const discovered = pickValidAdminName(participantCandidate?.name, latestMsgAdminName);
+        if (discovered) {
+          setResolvedAdminNameHint(discovered);
+        } else {
+          // Silently check admin conversation messages in case a regular admin replied earlier in thread history
+          const adminConvs = list.filter((c: any) => isPureAdminConversation(c));
+          for (const adminConv of adminConvs) {
+            if (!adminConv?.id) continue;
+            try {
+              const msgRes = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(adminConv.id)}`, {
+                headers: getAuthHeaders(),
+              });
+              if (!msgRes.ok) continue;
+              const msgData = await msgRes.json();
+              const convParticipants = [
+                ...(msgData?.conversation?.other_participants || []),
+                ...(msgData?.conversation?.participants || []),
+                ...(msgData?.participants || []),
+              ];
+              const convAdmin = convParticipants.find(
+                (p: any) => isRegularAdminRole(p?.role) && !isSuperAdminPerson(p) && !isGenericAdminSupportLabel(p?.name)
+              );
+              const msgList = Array.isArray(msgData?.messages?.data)
+                ? msgData.messages.data
+                : Array.isArray(msgData?.messages)
+                  ? msgData.messages
+                  : Array.isArray(msgData?.data)
+                    ? msgData.data
+                    : Array.isArray(msgData)
+                      ? msgData
+                      : [];
+              const msgAdmin = msgList.find(
+                (m: any) =>
+                  m?.sender &&
+                  m.sender.id !== tutorProfile?.id &&
+                  m.sender.role !== "tutor" &&
+                  !isSuperAdminPerson(m.sender) &&
+                  !isGenericAdminSupportLabel(m.sender.name) &&
+                  (isRegularAdminRole(m.sender.role) || isPureAdminConversation(adminConv))
+              );
+              const hint = pickValidAdminName(convAdmin?.name, msgAdmin?.sender?.name);
+              if (hint) {
+                setResolvedAdminNameHint(hint);
+                break;
+              }
+            } catch {
+              // ignore silent probe failure
+            }
+          }
+        }
       }
     } catch (err) {
       console.error("fetchConversations error:", err);
@@ -1209,6 +1335,23 @@ export default function TutorDashboard() {
         setChatContacts(list);
         if (data?.admin_support) {
           setAdminSupportContact(data.admin_support);
+        }
+        const adminsArr = Array.isArray(data?.admins) ? data.admins : [];
+        const contactAdmin = list.find((c: any) => isRegularAdminRole(c?.role) && !isSuperAdminPerson(c));
+        const arrayAdmin = adminsArr.find((a: any) => !isSuperAdminPerson(a) && !isGenericAdminSupportLabel(a?.name));
+        const singleAdmin = data?.admin && !isSuperAdminPerson(data.admin) ? data.admin : data?.support_admin && !isSuperAdminPerson(data.support_admin) ? data.support_admin : null;
+        const supportObj = data?.admin_support && !isSuperAdminPerson(data.admin_support) ? data.admin_support : null;
+        const discovered = pickValidAdminName(
+          arrayAdmin?.name,
+          singleAdmin?.name,
+          contactAdmin?.name,
+          supportObj?.admin_name,
+          supportObj?.display_name,
+          supportObj?.user?.name,
+          supportObj?.name
+        );
+        if (discovered) {
+          setResolvedAdminNameHint(discovered);
         }
       }
     } catch (err) {
@@ -1236,6 +1379,27 @@ export default function TutorDashboard() {
                 ? data.data
                 : [];
         setMessages(list);
+        const convParticipants = [
+          ...(data?.conversation?.other_participants || []),
+          ...(data?.conversation?.participants || []),
+          ...(data?.participants || []),
+        ];
+        const convAdmin = convParticipants.find(
+          (p: any) => isRegularAdminRole(p?.role) && !isSuperAdminPerson(p) && !isGenericAdminSupportLabel(p?.name)
+        );
+        const msgAdmin = list.find(
+          (m: any) =>
+            m?.sender &&
+            m.sender.id !== tutorProfile?.id &&
+            m.sender.role !== "tutor" &&
+            !isSuperAdminPerson(m.sender) &&
+            !isGenericAdminSupportLabel(m.sender.name) &&
+            isRegularAdminRole(m.sender.role)
+        );
+        const discovered = pickValidAdminName(convAdmin?.name, msgAdmin?.sender?.name);
+        if (discovered) {
+          setResolvedAdminNameHint(discovered);
+        }
         // Mark as read
         fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MARK_READ(convId)}`, {
           method: "PATCH",
@@ -1467,22 +1631,165 @@ export default function TutorDashboard() {
     }
   };
 
+  /* ── Resolve Regular Admin Contact & Clean Chat Names (Never Expose super_admin) ── */
+  const isPureAdminConversation = (conv?: ChatConversation | null) => {
+    if (!conv) return false;
+    const typeLower = (conv.type || "").toLowerCase();
+    if (typeLower === "tutor_admin" || typeLower === "admin_tutor" || typeLower === "support") {
+      return true;
+    }
+    if (adminSupportContact?.conversation_id && conv.id === adminSupportContact.conversation_id) {
+      return true;
+    }
+    const participants = conv.other_participants || [];
+    return participants.length > 0 && participants.every((p) => isAnyAdminParticipant(p));
+  };
+
+  const getResolvedAdminEntry = () => {
+    const adminConvs = conversations.filter((c) => isPureAdminConversation(c));
+    const matchedAdminConv =
+      adminConvs.find((c) =>
+        [...(c.other_participants || []), ...((c as any).participants || [])].some(
+          (p: any) => isRegularAdminRole(p?.role) && !isSuperAdminPerson(p) && !isGenericAdminSupportLabel(p?.name)
+        )
+      ) ||
+      adminConvs.find((c) => Boolean(c.latest_message)) ||
+      adminConvs[0];
+
+    const adminInContacts = chatContacts.find(
+      (c: any) => isRegularAdminRole(c.role) && !isSuperAdminPerson(c) && !isGenericAdminSupportLabel(c.name)
+    );
+
+    const adminParticipants = [
+      ...(matchedAdminConv?.other_participants || []),
+      ...((matchedAdminConv as any)?.participants || []),
+    ].filter((p: any) => !isSuperAdminPerson(p) && !isGenericAdminSupportLabel(p?.name));
+
+    const adminParticipant =
+      adminParticipants.find((p: any) => isRegularAdminRole(p?.role)) ||
+      (matchedAdminConv ? adminParticipants[0] : undefined);
+
+    const anyConvAdminParticipant = conversations
+      .flatMap((c: any) => [...(c.other_participants || []), ...(c.participants || [])])
+      .find(
+        (p: any) =>
+          isRegularAdminRole(p?.role) &&
+          !isSuperAdminPerson(p) &&
+          !isGenericAdminSupportLabel(p?.name)
+      );
+
+    const senderNameFromMessages =
+      activeConversation && isPureAdminConversation(activeConversation)
+        ? messages.find(
+            (m) =>
+              m.sender?.id !== tutorProfile?.id &&
+              m.sender?.role !== "tutor" &&
+              isRegularAdminRole(m.sender?.role) &&
+              !isSuperAdminPerson(m.sender) &&
+              !isGenericAdminSupportLabel(m.sender?.name)
+          )?.sender?.name
+        : undefined;
+
+    const latestAdminSenderName =
+      matchedAdminConv?.latest_message?.sender_name &&
+      matchedAdminConv.latest_message.sender_name !== tutorProfile?.name &&
+      !isSuperAdminPerson({ name: matchedAdminConv.latest_message.sender_name }) &&
+      !isGenericAdminSupportLabel(matchedAdminConv.latest_message.sender_name)
+        ? matchedAdminConv.latest_message.sender_name
+        : undefined;
+
+    const supportContactCandidate =
+      adminSupportContact &&
+      !isSuperAdminPerson(adminSupportContact) &&
+      !isGenericAdminSupportLabel(adminSupportContact.name)
+        ? adminSupportContact.name
+        : undefined;
+
+    const resolvedName =
+      pickValidAdminName(
+        adminParticipant?.name,
+        adminInContacts?.name,
+        anyConvAdminParticipant?.name,
+        supportContactCandidate,
+        adminSupportContact?.admin_name,
+        adminSupportContact?.display_name,
+        adminSupportContact?.user?.name,
+        senderNameFromMessages,
+        latestAdminSenderName,
+        resolvedAdminNameHint
+      ) || "Admin";
+
+    const safeSupportContact =
+      adminSupportContact && !isSuperAdminPerson(adminSupportContact) ? adminSupportContact : null;
+
+    const adminContact = safeSupportContact
+      ? { ...safeSupportContact, user_id: safeSupportContact.user_id ?? "admin", student_id: safeSupportContact.student_id ?? "admin", name: resolvedName, role: "admin" }
+      : adminInContacts
+      ? { ...adminInContacts, name: resolvedName, role: "admin" }
+      : {
+          user_id: adminParticipant?.id ?? "admin",
+          student_id: adminParticipant?.id ?? "admin",
+          name: resolvedName,
+          role: "admin",
+          subject: "Administrator",
+          has_existing_conversation: Boolean(matchedAdminConv),
+          conversation_id: matchedAdminConv?.id || null,
+        };
+
+    return { adminContact, matchedAdminConv, resolvedName };
+  };
+
+  const getVisibleConversationParticipants = (conv?: ChatConversation | null) => {
+    if (!conv) return [];
+    return (conv.other_participants || []).filter((p) => !isSuperAdminPerson(p));
+  };
+
+  const resolveConversationDisplayName = (conv?: ChatConversation | null) => {
+    if (!conv) return "Conversation";
+    const { resolvedName } = getResolvedAdminEntry();
+    if (isPureAdminConversation(conv)) {
+      const nonSuperAdminParticipant = (conv.other_participants || []).find(
+        (p) =>
+          !isSuperAdminPerson(p) &&
+          !isGenericAdminSupportLabel(p.name) &&
+          isRegularAdminRole(p.role)
+      );
+      return nonSuperAdminParticipant?.name || resolvedName;
+    }
+    const visible = getVisibleConversationParticipants(conv);
+    return visible[0]?.name || conv.subject || "Student";
+  };
+
+  const cleanConversationSubject = (subj?: string | null) => {
+    if (!subj) return "Direct Message";
+    if (isGenericAdminSupportLabel(subj) || isSuperAdminPerson({ name: subj })) {
+      return "Direct Message";
+    }
+    return subj;
+  };
+
   /* ── Launch Directly into Student Chat (POST /api/chat/conversations or switch active) ── */
   const handleLaunchStudentChat = async (contact: any) => {
     const isRecipientAdmin =
-      contact.role === "admin" ||
+      isRegularAdminRole(contact.role) ||
+      isSuperAdminPerson(contact) ||
       contact.user_id === "admin" ||
       contact.student_id === "admin" ||
-      contact.name === "Admin Support";
+      isGenericAdminSupportLabel(contact.name);
 
-    const recipientId = isRecipientAdmin ? "admin" : (contact.user_id || contact.student_id);
+    const recipientId = isRecipientAdmin
+      ? "admin"
+      : (contact.user_id || contact.student_id);
     if (!recipientId) return;
+
+    const { resolvedName } = getResolvedAdminEntry();
+    const displayContactName = isRecipientAdmin ? resolvedName : contact.name;
 
     // 1. If an existing conversation is already known in the loaded conversations list
     const existingInList = conversations.find((c) => {
       if (contact.conversation_id && c.id === contact.conversation_id) return true;
       if (isRecipientAdmin) {
-        return c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin");
+        return isPureAdminConversation(c);
       }
       return c.other_participants?.some((p) => p.id === contact.user_id || p.id === contact.student_id);
     });
@@ -1491,7 +1798,7 @@ export default function TutorDashboard() {
       setShowNewConvModal(false);
       setActiveConversation(existingInList);
       fetchMessages(existingInList.id);
-      showToast(`Chat opened with ${contact.name}`);
+      showToast(`Chat opened with ${displayContactName}`);
       return;
     }
 
@@ -1500,14 +1807,14 @@ export default function TutorDashboard() {
       const convObj: ChatConversation = {
         id: contact.conversation_id,
         type: isRecipientAdmin ? "tutor_admin" : "student_tutor",
-        subject: contact.subject || (isRecipientAdmin ? "Admin Support" : "Direct Message"),
+        subject: cleanConversationSubject(contact.subject),
         unread_count: 0,
-        other_participants: [{ id: isRecipientAdmin ? 1 : contact.user_id, name: contact.name, role: isRecipientAdmin ? "admin" : "student" }],
+        other_participants: [{ id: isRecipientAdmin ? 1 : contact.user_id, name: displayContactName, role: isRecipientAdmin ? "admin" : "student" }],
       };
       setActiveConversation(convObj);
       fetchMessages(contact.conversation_id);
       fetchConversations();
-      showToast(`Chat opened with ${contact.name}`);
+      showToast(`Chat opened with ${displayContactName}`);
       return;
     }
 
@@ -1517,7 +1824,7 @@ export default function TutorDashboard() {
       const baseUrl = getBackendApiUrl();
       const bodyPayload: any = {
         recipient_id: isRecipientAdmin ? "admin" : recipientId,
-        subject: contact.subject || (isRecipientAdmin ? "Admin Support" : undefined),
+        subject: isRecipientAdmin ? "Direct Message" : (contact.subject || undefined),
       };
       if (isRecipientAdmin) {
         bodyPayload.recipient_role = "admin";
@@ -1538,7 +1845,7 @@ export default function TutorDashboard() {
           setActiveConversation(convObj);
           fetchMessages(convObj.id);
         }
-        showToast(`Chat started with ${contact.name}`);
+        showToast(`Chat started with ${displayContactName}`);
       } else {
         showToast(data?.message || "Failed to start conversation.");
       }
@@ -4616,7 +4923,9 @@ export default function TutorDashboard() {
                               conversation_id: null,
                             }));
 
-                          const studentItems = contactList.map((contact) => {
+                          const studentItems = contactList
+                            .filter((contact: any) => !isAnyAdminParticipant(contact) && !isGenericAdminSupportLabel(contact.name))
+                            .map((contact) => {
                             const matchedConv = conversations.find((c) => {
                               if (contact.conversation_id && c.id === contact.conversation_id) return true;
                               return c.other_participants?.some((p) => p.id === contact.user_id || p.id === contact.student_id);
@@ -4642,27 +4951,9 @@ export default function TutorDashboard() {
                             };
                           });
 
-                          const adminContact = adminSupportContact || {
-                            user_id: "admin",
-                            student_id: "admin",
-                            name: "Admin Support",
-                            role: "admin",
-                            subject: "Platform Support",
-                            has_existing_conversation: conversations.some(
-                              (c) => c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")
-                            ),
-                            conversation_id:
-                              conversations.find(
-                                (c) => c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")
-                              )?.id || null,
-                          };
+                          const { adminContact, matchedAdminConv, resolvedName } = getResolvedAdminEntry();
 
-                          const matchedAdminConv = conversations.find(
-                            (c) =>
-                              c.type === "tutor_admin" ||
-                              (adminContact.conversation_id && c.id === adminContact.conversation_id) ||
-                              c.other_participants?.some((p) => p.role === "admin")
-                          );
+                          const latestAdminMsgPreview = matchedAdminConv?.latest_message?.body || "Direct line to admin";
 
                           const adminItem = {
                             key: "contact-admin-support",
@@ -4670,9 +4961,9 @@ export default function TutorDashboard() {
                             contact: adminContact,
                             conversation: matchedAdminConv || null,
                             hasHistory: Boolean(adminContact.has_existing_conversation || matchedAdminConv),
-                            name: "Admin Support",
-                            subject: "Platform & Lesson Support",
-                            subtitle: matchedAdminConv?.latest_message?.body || "Direct line to Samin Admin Support",
+                            name: resolvedName,
+                            subject: "Administrator",
+                            subtitle: latestAdminMsgPreview,
                             unread_count: matchedAdminConv?.unread_count || 0,
                             last_message_at: matchedAdminConv?.last_message_at || matchedAdminConv?.latest_message?.created_at || null,
                             isAdmin: true,
@@ -4680,8 +4971,10 @@ export default function TutorDashboard() {
 
                           const otherConvItems = conversations
                             .filter((c) => {
-                              const otherId = c.other_participants?.[0]?.id;
-                              if (c.id === adminItem.id || c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")) return false;
+                              if (c.id === adminItem.id || c.id === matchedAdminConv?.id || isPureAdminConversation(c)) return false;
+                              const visible = getVisibleConversationParticipants(c);
+                              if (visible.length === 0) return false;
+                              const otherId = visible[0]?.id;
                               return !studentItems.some((si) => si.contact.user_id === otherId || si.contact.student_id === otherId || si.id === c.id);
                             })
                             .map((c) => ({
@@ -4690,9 +4983,9 @@ export default function TutorDashboard() {
                               contact: null,
                               conversation: c,
                               hasHistory: true,
-                              name: c.other_participants?.[0]?.name || "Conversation",
-                              subject: c.subject,
-                              subtitle: c.latest_message?.body || c.subject || "Direct Message",
+                              name: resolveConversationDisplayName(c),
+                              subject: cleanConversationSubject(c.subject),
+                              subtitle: c.latest_message?.body || cleanConversationSubject(c.subject) || "Direct Message",
                               unread_count: c.unread_count || 0,
                               last_message_at: c.last_message_at || c.latest_message?.created_at || null,
                               isAdmin: false,
@@ -4850,30 +5143,40 @@ export default function TutorDashboard() {
                       {activeConversation ? (
                         <>
                           {/* Chat Thread Header */}
-                          <div style={{ padding: "0.85rem 1.25rem", background: "#fff", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-                              <div style={{ width: "34px", height: "34px", borderRadius: "50%", background: "#e8f8f7", color: "#0d9488", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "0.85rem" }}>
-                                {activeConversation.other_participants?.[0]?.name?.charAt(0) || "S"}
-                              </div>
-                              <div>
-                                <h4 style={{ fontSize: "0.92rem", fontWeight: 800, color: "#0f172a", margin: 0, display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                                  {activeConversation.other_participants?.[0]?.name || "Student"}
-                                </h4>
-                                <span style={{ fontSize: "0.7rem", color: "#64748b" }}>
-                                  {activeConversation.subject || "Direct Message"} • Student Portal
-                                </span>
-                              </div>
-                            </div>
+                          {(() => {
+                            const isAdminThread = isPureAdminConversation(activeConversation);
+                            const headerDisplayName = resolveConversationDisplayName(activeConversation);
+                            const visibleOther = getVisibleConversationParticipants(activeConversation);
+                            const isParentThread = !isAdminThread && visibleOther.some((p) => (p.role || "").toLowerCase() === "parent");
+                            const cleanHeaderSubject = cleanConversationSubject(activeConversation.subject);
+                            const portalLabel = isAdminThread ? "Admin" : isParentThread ? "Parent Portal" : "Student Portal";
+                            return (
+                              <div style={{ padding: "0.85rem 1.25rem", background: "#fff", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                                  <div style={{ width: "34px", height: "34px", borderRadius: "50%", background: isAdminThread ? "#e0f2fe" : "#e8f8f7", color: isAdminThread ? "#0369a1" : "#0d9488", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "0.85rem" }}>
+                                    {isAdminThread ? <ShieldCheck size={17} /> : (headerDisplayName?.charAt(0) || "S")}
+                                  </div>
+                                  <div>
+                                    <h4 style={{ fontSize: "0.92rem", fontWeight: 800, color: "#0f172a", margin: 0, display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                                      {headerDisplayName}
+                                    </h4>
+                                    <span style={{ fontSize: "0.7rem", color: "#64748b" }}>
+                                      {cleanHeaderSubject} • {portalLabel}
+                                    </span>
+                                  </div>
+                                </div>
 
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                              <button
-                                onClick={() => fetchMessages(activeConversation.id, true)}
-                                style={{ background: "none", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.3rem 0.6rem", fontSize: "0.74rem", color: "#64748b", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}
-                              >
-                                <RefreshCw size={12} /> Sync
-                              </button>
-                            </div>
-                          </div>
+                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                                  <button
+                                    onClick={() => fetchMessages(activeConversation.id, true)}
+                                    style={{ background: "none", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "0.3rem 0.6rem", fontSize: "0.74rem", color: "#64748b", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}
+                                  >
+                                    <RefreshCw size={12} /> Sync
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })()}
 
                           {/* Messages Thread Body */}
                           <div style={{ flex: 1, overflowY: "auto", padding: "1.25rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
@@ -4931,7 +5234,11 @@ export default function TutorDashboard() {
                                     }}
                                   >
                                     <span style={{ fontSize: "0.68rem", color: "#94a3b8", marginBottom: "0.2rem" }}>
-                                      {isMe ? "You" : msg.sender?.name} • {msg.created_at_human || new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                      {isMe
+                                        ? "You"
+                                        : isSuperAdminPerson(msg.sender) || isGenericAdminSupportLabel(msg.sender?.name)
+                                          ? getResolvedAdminEntry().resolvedName
+                                          : msg.sender?.name} • {msg.created_at_human || new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                                       {msg.edited_at && <span style={{ marginLeft: "0.3rem", fontStyle: "italic" }}>(edited)</span>}
                                     </span>
 
@@ -6068,13 +6375,13 @@ export default function TutorDashboard() {
 
                     <button
                       type="button"
-                      onClick={() => setChangeRequestForm({ ...changeRequestForm, request_type: "cancel" })}
+                      onClick={() => setChangeRequestForm({ ...changeRequestForm, request_type: "cancellation" })}
                       style={{
                         padding: "0.65rem 0.85rem",
                         borderRadius: "8px",
-                        border: changeRequestForm.request_type === "cancel" ? "2px solid #ef4444" : "1.5px solid #cbd5e1",
-                        background: changeRequestForm.request_type === "cancel" ? "#fef2f2" : "#fff",
-                        color: changeRequestForm.request_type === "cancel" ? "#b91c1c" : "#475569",
+                        border: changeRequestForm.request_type === "cancellation" ? "2px solid #ef4444" : "1.5px solid #cbd5e1",
+                        background: changeRequestForm.request_type === "cancellation" ? "#fef2f2" : "#fff",
+                        color: changeRequestForm.request_type === "cancellation" ? "#b91c1c" : "#475569",
                         fontWeight: 700,
                         fontSize: "0.85rem",
                         cursor: "pointer",
@@ -6180,7 +6487,11 @@ export default function TutorDashboard() {
                   style={{
                     padding: "0.55rem 1.35rem",
                     borderRadius: "8px",
-                    background: isSubmittingChangeRequest ? "#94a3b8" : "linear-gradient(135deg,#0d9488,#0f766e)",
+                    background: isSubmittingChangeRequest
+                      ? "#94a3b8"
+                      : changeRequestForm.request_type === "cancellation"
+                        ? "#dc2626"
+                        : "linear-gradient(135deg,#0d9488,#0f766e)",
                     border: "none",
                     color: "#fff",
                     fontWeight: 700,
@@ -6191,7 +6502,12 @@ export default function TutorDashboard() {
                     gap: "0.35rem",
                   }}
                 >
-                  <Send size={14} /> {isSubmittingChangeRequest ? "Submitting…" : "Submit Request"}
+                  <Send size={14} />{" "}
+                  {isSubmittingChangeRequest
+                    ? "Submitting…"
+                    : changeRequestForm.request_type === "cancellation"
+                      ? "Submit Cancellation"
+                      : "Submit Request"}
                 </button>
               </div>
             </form>
@@ -6551,20 +6867,7 @@ export default function TutorDashboard() {
                   Loading your assigned students…
                 </div>
               ) : (() => {
-                const adminContact = adminSupportContact || {
-                  user_id: "admin",
-                  student_id: "admin",
-                  name: "Admin Support",
-                  role: "admin",
-                  subject: "Platform Support",
-                  has_existing_conversation: conversations.some(
-                    (c) => c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")
-                  ),
-                  conversation_id:
-                    conversations.find(
-                      (c) => c.type === "tutor_admin" || c.other_participants?.some((p) => p.role === "admin")
-                    )?.id || null,
-                };
+                const { adminContact } = getResolvedAdminEntry();
 
                 const baseContacts = chatContacts.length > 0
                   ? chatContacts

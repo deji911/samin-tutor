@@ -84,7 +84,7 @@ type UpcomingSession = {
 type SessionChangeRequest = {
   id: number;
   lesson_session_id: number;
-  request_type: "reschedule" | "cancel" | string;
+  request_type: "reschedule" | "cancellation" | string;
   proposed_date?: string | null;
   proposed_start_time?: string | null;
   proposed_end_time?: string | null;
@@ -456,7 +456,7 @@ export default function ParentDashboard() {
   const [changeRequestModalSession, setChangeRequestModalSession] =
     useState<UpcomingSession | null>(null);
   const [changeRequestForm, setChangeRequestForm] = useState<{
-    request_type: "reschedule" | "cancel";
+    request_type: "reschedule" | "cancellation";
     reason: string;
     proposed_date: string;
     proposed_start_time: string;
@@ -4157,6 +4157,7 @@ export default function ParentDashboard() {
                     {visibleRequests.map((req) => {
                       const reqStatus = (req.status || "pending").toLowerCase();
                       const reqType = (req.request_type || "reschedule").toLowerCase();
+                      const isCancellation = reqType === "cancellation" || reqType === "cancel";
                       const badgeColors =
                         reqStatus === "approved"
                           ? { bg: "#ecfdf5", border: "#a7f3d0", color: "#047857" }
@@ -4189,12 +4190,12 @@ export default function ParentDashboard() {
                                   textTransform: "uppercase",
                                   padding: "0.16rem 0.52rem",
                                   borderRadius: "5px",
-                                  background: reqType === "cancel" ? "#fef2f2" : "#f0f9ff",
-                                  border: reqType === "cancel" ? "1px solid #fecaca" : "1px solid #bae6fd",
-                                  color: reqType === "cancel" ? "#b91c1c" : "#0369a1",
+                                  background: isCancellation ? "#fef2f2" : "#f0f9ff",
+                                  border: isCancellation ? "1px solid #fecaca" : "1px solid #bae6fd",
+                                  color: isCancellation ? "#b91c1c" : "#0369a1",
                                 }}
                               >
-                                {reqType === "cancel" ? "Cancellation" : "Reschedule"}
+                                {isCancellation ? "Cancellation" : "Reschedule"}
                               </span>
                               {matchedSession?.subject && (
                                 <span style={{ fontWeight: 700, fontSize: "0.94rem", color: "#0f172a" }}>
@@ -5608,7 +5609,7 @@ export default function ParentDashboard() {
                     {(
                       [
                         { value: "reschedule", label: "Reschedule Lesson" },
-                        { value: "cancel", label: "Cancel Lesson" },
+                        { value: "cancellation", label: "Cancel Lesson" },
                       ] as const
                     ).map((opt) => {
                       const active = changeRequestForm.request_type === opt.value;
@@ -5623,17 +5624,17 @@ export default function ParentDashboard() {
                             padding: "0.52rem 0.75rem",
                             borderRadius: "8px",
                             border: active
-                              ? opt.value === "cancel"
+                              ? opt.value === "cancellation"
                                 ? "1px solid #dc2626"
                                 : "1px solid #0d9488"
                               : "1px solid #cbd5e1",
                             background: active
-                              ? opt.value === "cancel"
+                              ? opt.value === "cancellation"
                                 ? "#fef2f2"
                                 : "#f0fdfa"
                               : "#ffffff",
                             color: active
-                              ? opt.value === "cancel"
+                              ? opt.value === "cancellation"
                                 ? "#b91c1c"
                                 : "#0f766e"
                               : "#475569",
@@ -5779,7 +5780,7 @@ export default function ParentDashboard() {
                       borderRadius: "8px",
                       border: "none",
                       background:
-                        changeRequestForm.request_type === "cancel" ? "#dc2626" : "#0d9488",
+                        changeRequestForm.request_type === "cancellation" ? "#dc2626" : "#0d9488",
                       color: "#ffffff",
                       fontSize: "0.82rem",
                       fontWeight: 700,
@@ -5789,7 +5790,7 @@ export default function ParentDashboard() {
                   >
                     {isSubmittingChangeRequest
                       ? "Submitting..."
-                      : changeRequestForm.request_type === "cancel"
+                      : changeRequestForm.request_type === "cancellation"
                         ? "Submit Cancellation"
                         : "Submit Reschedule"}
                   </button>
