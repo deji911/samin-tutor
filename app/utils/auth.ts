@@ -23,6 +23,11 @@ export interface AuthUser {
   phone?: string | null;
 }
 
+export const isAdminRole = (role?: string | null): boolean => {
+  const normalized = (role || "").toLowerCase().trim();
+  return normalized === "admin" || normalized === "super_admin";
+};
+
 export const saveAuthSession = (data: {
   token?: string;
   user?: AuthUser;
@@ -35,7 +40,13 @@ export const saveAuthSession = (data: {
   }
   if (data.user) {
     localStorage.setItem("samin_user", JSON.stringify(data.user));
-    localStorage.setItem("samin_admin_logged_in", "true");
+    if (isAdminRole(data.user.role)) {
+      localStorage.setItem("samin_admin_logged_in", "true");
+    } else {
+      localStorage.removeItem("samin_admin_logged_in");
+    }
+  } else {
+    localStorage.removeItem("samin_admin_logged_in");
   }
 
   const mustChange = data.must_change_password === true || data.user?.must_change_password === true;
@@ -77,7 +88,7 @@ export const isMustChangePassword = (): boolean => {
 };
 
 export const getRoleDashboardPath = (role?: string): string => {
-  switch (role) {
+  switch ((role || "").toLowerCase().trim()) {
     case "student":
       return "/student/dashboard";
     case "parent":
@@ -88,6 +99,6 @@ export const getRoleDashboardPath = (role?: string): string => {
     case "super_admin":
       return "/admin/dashboard";
     default:
-      return "/";
+      return "/login";
   }
 };

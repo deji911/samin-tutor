@@ -28,8 +28,6 @@ import {
   Lock,
   LogOut,
   UserPlus,
-  Eye,
-  EyeOff,
   Sparkles,
   AlertCircle,
   Plus,
@@ -38,6 +36,7 @@ import {
 } from "lucide-react";
 import { QUALIFICATIONS_LIST } from "./constants/qualifications";
 import { API_ENDPOINTS } from "./constants/endpoints";
+import { clearAuthSession, getRoleDashboardPath, isAdminRole, saveAuthSession } from "./utils/auth";
 
 // ─── Data ──────────────────────────────────────────────────────────────────
 
@@ -311,16 +310,9 @@ export default function Home() {
     notes: "",
   });
 
-  // Admin & Tutor authentication state & dialogues
+  // Admin & Tutor authentication state
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
-  const [userRole, setUserRole] = useState<string>("admin");
-  const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
-  const [adminEmail, setAdminEmail] = useState("");
-  const [adminPassword, setAdminPassword] = useState("");
-  const [showAdminPassword, setShowAdminPassword] = useState(false);
-  const [adminLoginLoading, setAdminLoginLoading] = useState(false);
-  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
-  const [adminLoginSuccess, setAdminLoginSuccess] = useState(false);
+  const [userRole, setUserRole] = useState<string>("");
 
   // Admin "Approve & Onboard" tutor dialogue state
   const [isOnboardOpen, setIsOnboardOpen] = useState(false);
@@ -551,127 +543,27 @@ export default function Home() {
         window.location.href = "/change-password";
         return;
       }
-      const saved = localStorage.getItem("samin_admin_logged_in");
-      if (saved === "true") {
-        setIsAdminLoggedIn(true);
+      const token = localStorage.getItem("samin_auth_token");
+      const rawUser = localStorage.getItem("samin_user");
+      if (token && rawUser) {
         try {
-          const u = JSON.parse(localStorage.getItem("samin_user") || "{}");
-          if (u.role) setUserRole(u.role);
-          if (u.role === "admin" || u.role === "super_admin") {
-            fetchPendingApplicants();
+          const u = JSON.parse(rawUser);
+          if (u?.role) {
+            setIsAdminLoggedIn(true);
+            setUserRole(u.role);
+            if (isAdminRole(u.role)) {
+              fetchPendingApplicants();
+            }
           }
         } catch {}
+      } else {
+        localStorage.removeItem("samin_admin_logged_in");
+        setIsAdminLoggedIn(false);
+        setUserRole("");
       }
     }
     fetchPublicTutors();
   }, [fetchPublicTutors, fetchPendingApplicants]);
-
-  const handleAdminLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAdminLoginError(null);
-    setAdminLoginLoading(true);
-
-    const cleanEmail = adminEmail.trim();
-    const cleanPassword = adminPassword;
-
-    try {
-      const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGIN}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          login: cleanEmail,
-          email: cleanEmail,
-          password: cleanPassword,
-        }),
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        // Fallback for hardcoded master credentials if backend is offline/mock
-        if (
-          (cleanEmail.toLowerCase() === "saminhometutors@gmail.com" || cleanEmail.toLowerCase() === "admin@samin.edu") &&
-          cleanPassword === "SaminMaster2026"
-        ) {
-          setIsAdminLoggedIn(true);
-          if (typeof window !== "undefined") {
-            localStorage.setItem("samin_admin_logged_in", "true");
-            localStorage.removeItem("samin_must_change_password");
-            window.location.href = "/admin/dashboard";
-          }
-          return;
-        }
-
-        const msg = data?.message || "Invalid email, username, or password.";
-        setAdminLoginError(msg);
-        setAdminLoginLoading(false);
-        return;
-      }
-
-      // Successful login from backend
-      setIsAdminLoggedIn(true);
-      setAdminLoginSuccess(true);
-      if (typeof window !== "undefined") {
-        localStorage.setItem("samin_admin_logged_in", "true");
-        if (data?.token) {
-          localStorage.setItem("samin_auth_token", data.token);
-        }
-        if (data?.user) {
-          localStorage.setItem("samin_user", JSON.stringify(data.user));
-          if (data.user.role) setUserRole(data.user.role);
-        }
-
-        // Check if user is required to change their temporary password
-        if (data?.must_change_password === true || data?.user?.must_change_password === true) {
-          localStorage.setItem("samin_must_change_password", "true");
-          window.location.href = "/change-password";
-          return;
-        } else {
-          localStorage.removeItem("samin_must_change_password");
-          if (data?.user?.role === "tutor") {
-            window.location.href = "/tutor/dashboard";
-          } else if (data?.user?.role === "student") {
-            window.location.href = "/student/dashboard";
-          } else if (data?.user?.role === "parent") {
-            window.location.href = "/parent/dashboard";
-          } else {
-            window.location.href = "/admin/dashboard";
-          }
-        }
-      }
-    } catch (err: any) {
-      console.error("Login request error:", err);
-      // Fallback for hardcoded master credentials if backend is offline/mock
-      if (
-        (cleanEmail.toLowerCase() === "saminhometutors@gmail.com" || cleanEmail.toLowerCase() === "admin@samin.edu") &&
-        cleanPassword === "SaminMaster2026"
-      ) {
-        setIsAdminLoggedIn(true);
-        if (typeof window !== "undefined") {
-          localStorage.setItem("samin_admin_logged_in", "true");
-          window.location.href = "/admin/dashboard";
-        }
-        return;
-      }
-
-      const isNetworkError =
-        err?.message?.includes("Failed to fetch") ||
-        err?.message?.includes("NetworkError") ||
-        err?.name === "TypeError";
-
-      setAdminLoginError(
-        isNetworkError
-          ? `Unable to connect to backend server (${getBackendApiUrl()}). Please ensure it is running.`
-          : (err?.message || "Login failed. Please try again.")
-      );
-    } finally {
-      setAdminLoginLoading(false);
-    }
-  };
 
 
   const handleAdminLogout = async () => {
@@ -694,11 +586,8 @@ export default function Home() {
     }
 
     setIsAdminLoggedIn(false);
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("samin_admin_logged_in");
-      localStorage.removeItem("samin_auth_token");
-      localStorage.removeItem("samin_user");
-    }
+    setUserRole("");
+    clearAuthSession();
   };
 
   const resetOnboardForm = () => {
@@ -1128,16 +1017,13 @@ export default function Home() {
                 </button>
               </div>
             ) : (
-              <button
-                onClick={() => {
-                  setAdminLoginError(null);
-                  setIsAdminLoginOpen(true);
-                }}
-                style={{ background: "none", border: "none", color: "#fff", cursor: "pointer", fontSize: "0.82rem", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "0.35rem", padding: 0 }}
-                title="Click to open Login Dialogue"
+              <Link
+                href="/login"
+                style={{ background: "none", border: "none", color: "#fff", cursor: "pointer", fontSize: "0.82rem", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "0.35rem", padding: 0, textDecoration: "none" }}
+                title="Sign in to your portal"
               >
                 <Lock size={13} /> <span>Login</span>
-              </button>
+              </Link>
             )}
             {!isAdminLoggedIn && (
               <button
@@ -1306,10 +1192,18 @@ export default function Home() {
               <div style={{ marginBottom: "1.25rem", padding: "0.85rem", background: "linear-gradient(135deg, #0a1435 0%, #152554 100%)", borderRadius: "8px", border: "1.5px solid #d4a017" }}>
                 <div style={{ fontSize: "0.72rem", color: "#ffd56b", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "0.5rem", display: "flex", alignItems: "center", gap: "0.35rem" }}>
                   <ShieldCheck size={14} />
-                  <span>{userRole === "tutor" ? "Tutor Session Active" : "Admin Session Active"}</span>
+                  <span>
+                    {userRole === "tutor"
+                      ? "Tutor Session Active"
+                      : userRole === "student"
+                      ? "Student Session Active"
+                      : userRole === "parent"
+                      ? "Guardian Session Active"
+                      : "Admin Session Active"}
+                  </span>
                 </div>
                 <a
-                  href={userRole === "tutor" ? "/tutor/dashboard" : "/admin/dashboard"}
+                  href={getRoleDashboardPath(userRole)}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -1326,7 +1220,15 @@ export default function Home() {
                   }}
                 >
                   <ShieldCheck size={16} />
-                  <span>{userRole === "tutor" ? "Tutor Portal" : "Admin Dashboard"}</span>
+                  <span>
+                    {userRole === "tutor"
+                      ? "Tutor Portal"
+                      : userRole === "student"
+                      ? "Student Portal"
+                      : userRole === "parent"
+                      ? "Guardian Portal"
+                      : "Admin Dashboard"}
+                  </span>
                 </a>
                 <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", fontSize: "0.75rem" }}>
                   <button
@@ -1343,12 +1245,9 @@ export default function Home() {
               </div>
             ) : (
               <div style={{ marginBottom: "1rem" }}>
-                <button
-                  onClick={() => {
-                    setMobileOpen(false);
-                    setAdminLoginError(null);
-                    setIsAdminLoginOpen(true);
-                  }}
+                <Link
+                  href="/login"
+                  onClick={() => setMobileOpen(false)}
                   style={{
                     width: "100%",
                     display: "flex",
@@ -1362,14 +1261,15 @@ export default function Home() {
                     fontSize: "0.85rem",
                     borderRadius: "6px",
                     border: "1px solid #d4a017",
-                    cursor: "pointer",
+                    textDecoration: "none",
                   }}
                 >
                   <Lock size={14} />
                   <span>Login</span>
-                </button>
-                <a
-                  href="/student/dashboard"
+                </Link>
+                <Link
+                  href="/login"
+                  onClick={() => setMobileOpen(false)}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -1388,7 +1288,7 @@ export default function Home() {
                 >
                   <Users size={14} />
                   <span>Student &amp; Parent Portal</span>
-                </a>
+                </Link>
               </div>
             )}
 
@@ -2180,23 +2080,24 @@ export default function Home() {
                 ))}
                 <li>
                   {isAdminLoggedIn ? (
-                    <a href={userRole === "tutor" ? "/tutor/dashboard" : "/admin/dashboard"}>
-                      › {userRole === "tutor" ? "Tutor Portal" : "Admin Portal"}
+                    <a href={getRoleDashboardPath(userRole)}>
+                      ›{" "}
+                      {userRole === "tutor"
+                        ? "Tutor Portal"
+                        : userRole === "student"
+                        ? "Student Portal"
+                        : userRole === "parent"
+                        ? "Guardian Portal"
+                        : "Admin Portal"}
                     </a>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminLoginError(null);
-                        setIsAdminLoginOpen(true);
-                      }}
-                    >
+                    <Link href="/login">
                       › Login
-                    </button>
+                    </Link>
                   )}
                 </li>
                 <li>
-                  <a href="/student/dashboard">› Student &amp; Parent Portal</a>
+                  <Link href="/login">› Student &amp; Parent Portal</Link>
                 </li>
               </ul>
               </div>
@@ -2673,149 +2574,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* ── Admin Login Dialogue ── */}
-      {isAdminLoginOpen && (
-        <div className="modal-overlay">
-          <div className="modal-box" style={{ overflow: "hidden" }}>
-            <div className="modal-header">
-              <h2>
-                <Lock size={18} style={{ display: "inline", marginRight: "0.5rem" }} />
-                Login
-              </h2>
-              <button className="modal-close" onClick={() => setIsAdminLoginOpen(false)} aria-label="Close modal">
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="modal-body">
-              {adminLoginSuccess ? (
-                <div style={{ textAlign: "center", padding: "1.5rem 0" }}>
-                  <div style={{ width: "3.5rem", height: "3.5rem", borderRadius: "50%", background: "var(--teal-light)", border: "2px solid var(--teal)", color: "var(--teal)", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 1rem" }}>
-                    <CheckCircle2 size={32} />
-                  </div>
-                  <h3 style={{ color: "var(--dark)", fontSize: "1.25rem", fontWeight: 800, marginBottom: "0.4rem" }}>
-                    Authentication Successful!
-                  </h3>
-                  <p style={{ color: "var(--text-muted)", fontSize: "0.88rem", maxWidth: "420px", margin: "0 auto 1.5rem" }}>
-                    Redirecting you to the <strong>Admin Dashboard</strong>...
-                  </p>
-                  <div style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap" }}>
-                    <a
-                      href="/admin/dashboard"
-                      className="btn-enroll"
-                      style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}
-                    >
-                      <ShieldCheck size={16} />
-                      <span>Open Admin Dashboard Now</span>
-                    </a>
-                  </div>
-                </div>
-              ) : (
-                <div>
-
-                  {adminLoginError && (
-                    <div style={{ padding: "0.65rem 0.85rem", background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: "6px", color: "#b91c1c", fontSize: "0.82rem", display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" }}>
-                      <AlertCircle size={15} style={{ flexShrink: 0 }} />
-                      <span>{adminLoginError}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleAdminLoginSubmit}>
-                    <div className="form-group">
-                      <label htmlFor="adminEmail">Username or Email</label>
-                      <div className="password-input-wrap">
-                        <input
-                          id="adminEmail"
-                          type="text"
-                          required
-                          placeholder="e.g. liam.jenkins or name@example.com"
-                          className="form-control"
-                          value={adminEmail}
-                          onChange={(e) => setAdminEmail(e.target.value)}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="form-group">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.4rem" }}>
-                        <label htmlFor="adminPassword" style={{ margin: 0 }}>Password</label>
-                        <Link
-                          href="/forgot-password"
-                          onClick={() => setIsAdminLoginOpen(false)}
-                          style={{ fontSize: "0.78rem", color: "var(--teal)", textDecoration: "none", fontWeight: 600 }}
-                        >
-                          Forgot password?
-                        </Link>
-                      </div>
-                      <div className="password-input-wrap">
-                        <input
-                          id="adminPassword"
-                          type={showAdminPassword ? "text" : "password"}
-                          required
-                          placeholder="••••••••••••"
-                          className="form-control"
-                          value={adminPassword}
-                          onChange={(e) => setAdminPassword(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="password-toggle-btn"
-                          onClick={() => setShowAdminPassword(!showAdminPassword)}
-                          aria-label={showAdminPassword ? "Hide password" : "Show password"}
-                        >
-                          {showAdminPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="btn-submit"
-                      disabled={adminLoginLoading}
-                      style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "0.5rem" }}
-                    >
-                      {adminLoginLoading ? (
-                        <>
-                          <span style={{ display: "inline-block", width: "1rem", height: "1rem", border: "2px solid rgba(255,255,255,0.3)", borderTopColor: "#fff", borderRadius: "50%", animation: "spin 0.8s linear infinite" }} />
-                          <span>Verifying Access...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Lock size={15} />
-                          <span>Sign In</span>
-                        </>
-                      )}
-                    </button>
-
-                    <div style={{ marginTop: "1rem", textAlign: "center", fontSize: "0.82rem", color: "var(--text-muted)" }}>
-                      <span>New to Samin Tutors? </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsAdminLoginOpen(false);
-                          openStudentRegisterModal();
-                        }}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          color: "var(--teal)",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          padding: 0,
-                          fontSize: "inherit",
-                          textDecoration: "underline",
-                        }}
-                      >
-                        Create an Account
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
       {/* ── Approve & Onboard Tutor Dialogue (Admin) ── */}
       {isOnboardOpen && (
         <div className="modal-overlay" onClick={() => setIsOnboardOpen(false)}>

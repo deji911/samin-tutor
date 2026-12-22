@@ -43,6 +43,7 @@ import {
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import { API_ENDPOINTS } from "@/app/constants/endpoints";
 import { isDateInCurrentWeek } from "@/app/utils/lessonWindow";
+import { clearAuthSession, getRoleDashboardPath, saveAuthSession } from "@/app/utils/auth";
 
 /* ─── Types matching StudentPortalController responses ─────── */
 type StudentProfile = {
@@ -299,12 +300,6 @@ export default function StudentPortalDashboard() {
   const [isAuthed, setIsAuthed] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
 
-  // Login form state
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [loginLoading, setLoginLoading] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
-
   // Navigation
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -451,6 +446,12 @@ export default function StudentPortalDashboard() {
         if (Array.isArray(data?.weekly_timetable)) setWeeklyTimetable(data.weekly_timetable);
         if (Array.isArray(data?.upcoming_sessions)) setUpcomingSessions(data.upcoming_sessions);
         if (data?.stats) setStats(data.stats);
+      } else if (res.status === 401) {
+        clearAuthSession();
+        setIsAuthed(false);
+        if (typeof window !== "undefined") {
+          window.location.replace("/login");
+        }
       }
     } catch (err) {
       console.warn("Could not connect to /api/student/dashboard:", err);
@@ -1073,103 +1074,100 @@ export default function StudentPortalDashboard() {
 
   /* ── Authentication & Init ── */
   useEffect(() => {
-    const mustChange = typeof window !== "undefined" ? localStorage.getItem("samin_must_change_password") : null;
-    if (mustChange === "true") {
-      window.location.href = "/change-password";
-      return;
-    }
-
-    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
-    const userStr = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
-
-    if (userStr) {
-      try {
-        const u = JSON.parse(userStr);
-        setStudent((prev) => ({
-          ...prev,
-          id: u.student_id || u.id || prev.id,
-          student_name: u.student_name || u.name || prev.student_name,
-          email: u.email || prev.email,
-        }));
-      } catch {}
-    }
-
-    if (token) {
-      setIsAuthed(true);
-      Promise.all([
-        fetchDashboard(),
-        fetchTimetable(),
-        fetchTutors(),
-        fetchSessions(1),
-        fetchReports(1),
-        fetchProgress(),
-        fetchAssignments(),
-        fetchChatUnreadCount(),
-        fetchConversations(),
-        fetchChatContacts(),
-      ]).finally(() => {
-        setInitialLoading(false);
-      });
-    } else {
-      // Allow preview / authenticated testing
-      setIsAuthed(true);
-      Promise.all([
-        fetchDashboard(),
-        fetchTimetable(),
-        fetchTutors(),
-        fetchSessions(1),
-        fetchReports(1),
-        fetchProgress(),
-        fetchAssignments(),
-        fetchChatUnreadCount(),
-        fetchConversations(),
-        fetchChatContacts(),
-      ]).finally(() => {
-        setInitialLoading(false);
-      });
-    }
-    setChecking(false);
-  }, []);
-
-  /* ── Sign In Handler ── */
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginLoading(true);
-    setLoginError(null);
-
-    try {
-      const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.AUTH_LOGIN}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        setLoginError(data?.message || "Invalid email or password.");
+    const initStudentAuth = async () => {
+      const mustChange = typeof window !== "undefined" ? localStorage.getItem("samin_must_change_password") : null;
+      if (mustChange === "true") {
+        window.location.replace("/change-password");
         return;
       }
 
-      if (data?.token) {
-        localStorage.setItem("samin_auth_token", data.token);
+      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+      const userStr = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
+
+      if (!token) {
+        setIsAuthed(false);
+        setInitialLoading(false);
+        setChecking(false);
+        if (typeof window !== "undefined") {
+          window.location.replace("/login");
+        }
+        return;
       }
-      if (data?.user) {
-        localStorage.setItem("samin_user", JSON.stringify(data.user));
+
+      let parsedUser: any = null;
+      if (userStr) {
+        try {
+          parsedUser = JSON.parse(userStr);
+        } catch {
+          parsedUser = null;
+        }
+      }
+
+      if (parsedUser?.role && parsedUser.role !== "student") {
+        window.location.replace(getRoleDashboardPath(parsedUser.role));
+        return;
+      }
+
+      if (!parsedUser) {
+        try {
+          const baseUrl = getBackendApiUrl();
+          const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.USER}`, { headers: getAuthHeaders() });
+          if (res.ok) {
+            parsedUser = await res.json();
+            saveAuthSession({ user: parsedUser, must_change_password: parsedUser?.must_change_password });
+            if (parsedUser?.must_change_password) {
+              window.location.replace("/change-password");
+              return;
+            }
+            if (parsedUser?.role && parsedUser.role !== "student") {
+              window.location.replace(getRoleDashboardPath(parsedUser.role));
+              return;
+            }
+          } else if (res.status === 401) {
+            clearAuthSession();
+            setIsAuthed(false);
+            setInitialLoading(false);
+            setChecking(false);
+            if (typeof window !== "undefined") {
+              window.location.replace("/login");
+            }
+            return;
+          }
+        } catch {
+          // continue cleanly
+        }
+      }
+
+      if (parsedUser) {
+        setStudent((prev) => ({
+          ...prev,
+          id: parsedUser.student_id || parsedUser.id || prev.id,
+          student_name: parsedUser.student_name || parsedUser.name || prev.student_name,
+          email: parsedUser.email || prev.email,
+        }));
       }
 
       setIsAuthed(true);
-      showToast("Welcome to your Student & Parent Portal!");
-      fetchDashboard();
-      fetchTimetable();
-      fetchTutors();
-    } catch (err: any) {
-      setLoginError(err?.message || "Failed to connect to authentication server.");
-    } finally {
-      setLoginLoading(false);
-    }
-  };
+      setChecking(false);
+
+      Promise.all([
+        fetchDashboard(),
+        fetchTimetable(),
+        fetchTutors(),
+        fetchSessions(1),
+        fetchReports(1),
+        fetchProgress(),
+        fetchAssignments(),
+        fetchChatUnreadCount(),
+        fetchConversations(),
+        fetchChatContacts(),
+      ]).finally(() => {
+        setInitialLoading(false);
+      });
+    };
+
+    void initStudentAuth();
+  }, []);
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
@@ -1187,12 +1185,12 @@ export default function StudentPortalDashboard() {
       }
     }
 
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("samin_auth_token");
-      localStorage.removeItem("samin_user");
-    }
+    clearAuthSession();
     setIsAuthed(false);
     showToast("You have been signed out.");
+    if (typeof window !== "undefined") {
+      window.location.replace("/login");
+    }
   };
 
   const pendingAssignmentsCount = assignments.filter((a) => a.status === "assigned").length;
@@ -1207,86 +1205,19 @@ export default function StudentPortalDashboard() {
     { tab: "chat", icon: <MessageSquare size={18} />, label: "Messages", badge: chatUnreadCount || undefined },
   ];
 
-  /* ── Login Screen ── */
-  if (!isAuthed && !checking) {
+  /* ── Redirect to unified /login if not authenticated ── */
+  if (checking || !isAuthed) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "linear-gradient(135deg,#042f2e 0%,#0f172a 100%)", padding: "1.5rem", fontFamily: "'Inter',system-ui,sans-serif" }}>
-        <div style={{ background: "#fff", borderRadius: "18px", width: "100%", maxWidth: "440px", overflow: "hidden", boxShadow: "0 25px 50px -12px rgba(0,0,0,0.4)" }}>
-          <div style={{ background: "linear-gradient(135deg,#20b2a4,#0d9488)", padding: "2rem", color: "#fff", textAlign: "center" }}>
-            <div style={{ width: "54px", height: "54px", borderRadius: "50%", background: "#fff", padding: "3px", margin: "0 auto 0.75rem", overflow: "hidden" }}>
-              <Image src="/images/samin_logo.jpeg" alt="Samin" width={48} height={48} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-            </div>
-            <h2 style={{ fontSize: "1.3rem", fontWeight: 800, margin: 0 }}>Student &amp; Parent Portal</h2>
-            <p style={{ fontSize: "0.82rem", color: "rgba(255,255,255,0.85)", margin: "0.3rem 0 0" }}>
-              Sign in to view timetables, join live lessons &amp; monitor progress
-            </p>
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#f8fafc", fontFamily: "'Inter',system-ui,sans-serif", color: "#475569", padding: "1.5rem" }}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: "0.95rem", fontWeight: 700, marginBottom: "0.5rem" }}>
+            {checking ? "Verifying session…" : "Redirecting to sign in…"}
           </div>
-
-          <form onSubmit={handleLogin} style={{ padding: "1.75rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
-            {loginError && (
-              <div style={{ background: "#fee2e2", border: "1px solid #fecaca", color: "#dc2626", borderRadius: "8px", padding: "0.75rem", fontSize: "0.82rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <AlertCircle size={16} /> {loginError}
-              </div>
-            )}
-
-            <div>
-              <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#374151", marginBottom: "0.3rem" }}>
-                Parent or Student Email
-              </label>
-              <input
-                type="email"
-                required
-                placeholder="e.g. sarah.jenkins@example.com"
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                style={{ width: "100%", padding: "0.6rem 0.8rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.87rem", outline: "none", boxSizing: "border-box" }}
-              />
-            </div>
-
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.3rem" }}>
-                <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#374151", margin: 0 }}>
-                  Password
-                </label>
-                <Link href="/forgot-password" style={{ fontSize: "0.74rem", color: "#0d9488", textDecoration: "none", fontWeight: 600 }}>
-                  Forgot password?
-                </Link>
-              </div>
-              <input
-                type="password"
-                required
-                placeholder="••••••••"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                style={{ width: "100%", padding: "0.6rem 0.8rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.87rem", outline: "none", boxSizing: "border-box" }}
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loginLoading}
-              style={{
-                marginTop: "0.5rem",
-                padding: "0.75rem",
-                borderRadius: "8px",
-                background: "linear-gradient(135deg,#20b2a4,#0d9488)",
-                color: "#fff",
-                border: "none",
-                fontWeight: 700,
-                fontSize: "0.9rem",
-                cursor: loginLoading ? "not-allowed" : "pointer",
-                boxShadow: "0 4px 12px rgba(13,148,136,0.3)",
-              }}
-            >
-              {loginLoading ? "Signing In…" : "Sign In to Portal"}
-            </button>
-
-            <div style={{ textAlign: "center", marginTop: "0.5rem" }}>
-              <Link href="/" style={{ fontSize: "0.8rem", color: "#0d9488", textDecoration: "none", fontWeight: 600 }}>
-                ← Return to Home Website
-              </Link>
-            </div>
-          </form>
+          {!checking && (
+            <Link href="/login" style={{ color: "#0d9488", fontWeight: 700, fontSize: "0.86rem", textDecoration: "none" }}>
+              Go to Login →
+            </Link>
+          )}
         </div>
       </div>
     );

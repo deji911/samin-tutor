@@ -54,6 +54,7 @@ import {
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import { API_ENDPOINTS } from "@/app/constants/endpoints";
 import { isDateInCurrentWeek } from "@/app/utils/lessonWindow";
+import { clearAuthSession, getRoleDashboardPath, saveAuthSession } from "@/app/utils/auth";
 
 /* ─── Types based on API responses ────────────────────────── */
 type TutorProfile = {
@@ -391,12 +392,6 @@ export default function TutorDashboard() {
   const [checking, setChecking] = useState(true);
   const [isAuthed, setIsAuthed] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
-
-  // Login form states (for direct login if not authenticated)
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [loginLoading, setLoginLoading] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
 
   // Navigation
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
@@ -917,6 +912,11 @@ export default function TutorDashboard() {
         if (Array.isArray(data.upcoming_sessions)) setUpcomingSessions(data.upcoming_sessions);
       } else if (res.status === 401) {
         console.warn("Unauthorized /api/tutor/dashboard");
+        clearAuthSession();
+        setIsAuthed(false);
+        if (typeof window !== "undefined") {
+          window.location.replace("/login");
+        }
       }
     } catch (err) {
       console.error("Error fetching tutor dashboard:", err);
@@ -2074,40 +2074,92 @@ export default function TutorDashboard() {
 
   /* ── Auth checking & initial load ── */
   useEffect(() => {
-    const mustChange = typeof window !== "undefined" ? localStorage.getItem("samin_must_change_password") : null;
-    if (mustChange === "true") {
-      window.location.href = "/change-password";
-      return;
-    }
+    const initTutorAuth = async () => {
+      const mustChange = typeof window !== "undefined" ? localStorage.getItem("samin_must_change_password") : null;
+      if (mustChange === "true") {
+        window.location.replace("/change-password");
+        return;
+      }
 
-    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
-    const storedUser = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
+      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+      const storedUser = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
 
-    if (token) {
-      setIsAuthed(true);
+      if (!token) {
+        setIsAuthed(false);
+        setInitialLoading(false);
+        setChecking(false);
+        if (typeof window !== "undefined") {
+          window.location.replace("/login");
+        }
+        return;
+      }
+
+      let parsedUser: any = null;
       if (storedUser) {
         try {
-          const u = JSON.parse(storedUser);
-          if (u.name) {
-            setTutorProfile((prev) => ({
-              id: u.id || 0,
-              name: u.name,
-              email: u.email,
-              phone: u.phone || "",
-              qualification: u.tutor_profile?.qualification || prev?.qualification || "Verified Tutor",
-              subjects: Array.isArray(u.tutor_profile?.subjects) ? u.tutor_profile.subjects : prev?.subjects || ["General"],
-              levels: Array.isArray(u.tutor_profile?.levels) ? u.tutor_profile.levels : prev?.levels || ["All Levels"],
-              approval_status: u.tutor_profile?.approval_status || "approved",
-              profile_photo_url:
-                u.tutor_profile?.profile_photo_url ||
-                u.profile_photo_url ||
-                (String(u.id) === "2120" || u.name?.toLowerCase().includes("bamidele")
-                  ? "http://localhost:8000/storage/tutor_profiles/KDncaAnyA9Pp6cnN9a1Mbkl0fBGfRYLitbyz4ZYa.jpg"
-                  : prev?.profile_photo_url),
-            }));
-          }
-        } catch { }
+          parsedUser = JSON.parse(storedUser);
+        } catch {
+          parsedUser = null;
+        }
       }
+
+      if (parsedUser?.role && parsedUser.role !== "tutor") {
+        window.location.replace(getRoleDashboardPath(parsedUser.role));
+        return;
+      }
+
+      // Verify /api/user if storedUser wasn't cached yet
+      if (!parsedUser) {
+        try {
+          const baseUrl = getBackendApiUrl();
+          const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.USER}`, { headers: getAuthHeaders() });
+          if (res.ok) {
+            parsedUser = await res.json();
+            saveAuthSession({ user: parsedUser, must_change_password: parsedUser?.must_change_password });
+            if (parsedUser?.must_change_password) {
+              window.location.replace("/change-password");
+              return;
+            }
+            if (parsedUser?.role && parsedUser.role !== "tutor") {
+              window.location.replace(getRoleDashboardPath(parsedUser.role));
+              return;
+            }
+          } else if (res.status === 401) {
+            clearAuthSession();
+            setIsAuthed(false);
+            setInitialLoading(false);
+            setChecking(false);
+            if (typeof window !== "undefined") {
+              window.location.replace("/login");
+            }
+            return;
+          }
+        } catch {
+          // continue cleanly
+        }
+      }
+
+      setIsAuthed(true);
+      if (parsedUser?.name) {
+        setTutorProfile((prev) => ({
+          id: parsedUser.id || 0,
+          name: parsedUser.name,
+          email: parsedUser.email,
+          phone: parsedUser.phone || "",
+          qualification: parsedUser.tutor_profile?.qualification || prev?.qualification || "Verified Tutor",
+          subjects: Array.isArray(parsedUser.tutor_profile?.subjects) ? parsedUser.tutor_profile.subjects : prev?.subjects || ["General"],
+          levels: Array.isArray(parsedUser.tutor_profile?.levels) ? parsedUser.tutor_profile.levels : prev?.levels || ["All Levels"],
+          approval_status: parsedUser.tutor_profile?.approval_status || "approved",
+          profile_photo_url:
+            parsedUser.tutor_profile?.profile_photo_url ||
+            parsedUser.profile_photo_url ||
+            (String(parsedUser.id) === "2120" || parsedUser.name?.toLowerCase().includes("bamidele")
+              ? "http://localhost:8000/storage/tutor_profiles/KDncaAnyA9Pp6cnN9a1Mbkl0fBGfRYLitbyz4ZYa.jpg"
+              : prev?.profile_photo_url),
+        }));
+      }
+
+      setChecking(false);
 
       Promise.all([
         fetchDashboardData(),
@@ -2121,66 +2173,10 @@ export default function TutorDashboard() {
       ]).finally(() => {
         setInitialLoading(false);
       });
-    } else {
-      setInitialLoading(false);
-    }
+    };
 
-    setChecking(false);
+    void initTutorAuth();
   }, []);
-
-  /* ── Handle direct Tutor Login ── */
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    setLoginLoading(true);
-
-    try {
-      const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGIN}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        setLoginError(data?.message || "Invalid credentials. Please verify your email and password.");
-        return;
-      }
-
-      if (data?.token) {
-        localStorage.setItem("samin_auth_token", data.token);
-      }
-      if (data?.user) {
-        localStorage.setItem("samin_user", JSON.stringify(data.user));
-      }
-      localStorage.setItem("samin_admin_logged_in", "true");
-
-      if (data?.must_change_password === true || data?.user?.must_change_password === true) {
-        localStorage.setItem("samin_must_change_password", "true");
-        window.location.href = "/change-password";
-        return;
-      }
-
-      setIsAuthed(true);
-      setInitialLoading(true);
-      await Promise.all([
-        fetchDashboardData(),
-        fetchStudents(),
-        fetchSessions(1),
-        fetchAssignments(),
-        fetchChatUnreadCount(),
-      ]);
-      setInitialLoading(false);
-      showToast(data?.message || "Welcome back to your Tutor Portal!");
-    } catch (err: any) {
-      console.error("Login error:", err);
-      setLoginError(err?.message || "Login failed. Please check network connection.");
-    } finally {
-      setLoginLoading(false);
-    }
-  };
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
@@ -2198,11 +2194,9 @@ export default function TutorDashboard() {
       }
     }
 
+    clearAuthSession();
     if (typeof window !== "undefined") {
-      localStorage.removeItem("samin_auth_token");
-      localStorage.removeItem("samin_user");
-      localStorage.removeItem("samin_admin_logged_in");
-      window.location.href = "/";
+      window.location.replace("/login");
     }
   };
 
@@ -2250,88 +2244,19 @@ export default function TutorDashboard() {
   // Next upcoming session
   const nextSession = sortedUpcomingSessions.find((s) => isUpcomingActiveStatus(s.status));
 
-  /* ── Login screen if not authed ── */
-  if (checking) return null;
-
-  if (!isAuthed) {
+  /* ── Redirect to unified /login if not authenticated ── */
+  if (checking || !isAuthed) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#f8fafc", padding: "1.5rem", fontFamily: "'Inter',system-ui,sans-serif" }}>
-        <div style={{ width: "100%", maxWidth: "420px", background: "#fff", borderRadius: "16px", padding: "2.25rem", boxShadow: "0 10px 30px rgba(0,0,0,0.06)", border: "1px solid #e2e8f0" }}>
-          <div style={{ textAlign: "center", marginBottom: "1.75rem" }}>
-            <div style={{ width: "3.5rem", height: "3.5rem", borderRadius: "50%", background: "#e8f8f7", color: "#20b2a4", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 1rem", border: "2px solid #99f6e4" }}>
-              <GraduationCap size={28} />
-            </div>
-            <h1 style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a", marginBottom: "0.35rem" }}>
-              Samin Tutor Portal
-            </h1>
-            <p style={{ fontSize: "0.82rem", color: "#64748b" }}>
-              Sign in with your tutor credentials to view your timetable, students, and sessions.
-            </p>
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#f8fafc", fontFamily: "'Inter',system-ui,sans-serif", color: "#475569", padding: "1.5rem" }}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: "0.95rem", fontWeight: 700, marginBottom: "0.5rem" }}>
+            {checking ? "Verifying session…" : "Redirecting to sign in…"}
           </div>
-
-          {loginError && (
-            <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px", padding: "0.75rem", color: "#b91c1c", fontSize: "0.82rem", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-              <AlertCircle size={16} />
-              <span>{loginError}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-            <div>
-              <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>Email Address</label>
-              <input
-                type="email"
-                required
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="your.email@example.com"
-                style={{ width: "100%", padding: "0.65rem 0.85rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", outline: "none", fontSize: "0.88rem" }}
-              />
-            </div>
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.35rem" }}>
-                <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#334155", margin: 0 }}>Password</label>
-                <Link href="/forgot-password" style={{ fontSize: "0.75rem", color: "#0d9488", textDecoration: "none", fontWeight: 600 }}>
-                  Forgot password?
-                </Link>
-              </div>
-              <input
-                type="password"
-                required
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="••••••••"
-                style={{ width: "100%", padding: "0.65rem 0.85rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", outline: "none", fontSize: "0.88rem" }}
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loginLoading}
-              style={{
-                marginTop: "0.5rem",
-                padding: "0.75rem",
-                borderRadius: "8px",
-                background: "linear-gradient(135deg,#20b2a4,#0d9488)",
-                color: "#fff",
-                fontWeight: 700,
-                fontSize: "0.9rem",
-                border: "none",
-                cursor: loginLoading ? "not-allowed" : "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "0.5rem",
-              }}
-            >
-              {loginLoading ? "Authenticating…" : "Sign In to Tutor Portal"}
-            </button>
-          </form>
-
-          <div style={{ marginTop: "1.5rem", textAlign: "center", borderTop: "1px solid #f1f5f9", paddingTop: "1rem" }}>
-            <Link href="/" style={{ fontSize: "0.82rem", color: "#20b2a4", textDecoration: "none", fontWeight: 600 }}>
-              ← Return to Public Website
+          {!checking && (
+            <Link href="/login" style={{ color: "#0d9488", fontWeight: 700, fontSize: "0.86rem", textDecoration: "none" }}>
+              Go to Login →
             </Link>
-          </div>
+          )}
         </div>
       </div>
     );

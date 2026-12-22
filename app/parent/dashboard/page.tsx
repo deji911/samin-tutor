@@ -34,7 +34,7 @@ import {
   Ban,
   CalendarClock,
 } from "lucide-react";
-import { getBackendApiUrl, clearAuthSession } from "../../utils/auth";
+import { getBackendApiUrl, clearAuthSession, getRoleDashboardPath } from "../../utils/auth";
 import { API_ENDPOINTS } from "../../constants/endpoints";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import EnrollChildModal, { EnrolledChildResponse } from "@/components/parent/EnrollChildModal";
@@ -1134,7 +1134,11 @@ export default function ParentDashboard() {
       } catch { }
     }
     clearAuthSession();
-    router.push("/");
+    if (typeof window !== "undefined") {
+      window.location.replace("/login");
+    } else {
+      router.replace("/login");
+    }
   };
 
   const getAuthHeaders = () => {
@@ -1543,6 +1547,21 @@ export default function ParentDashboard() {
 
     const token = localStorage.getItem("samin_auth_token");
     const userStr = localStorage.getItem("samin_user");
+
+    if (!token) {
+      window.location.replace("/login");
+      return;
+    }
+
+    if (userStr) {
+      try {
+        const parsed = JSON.parse(userStr);
+        if (parsed?.role && parsed.role !== "parent") {
+          window.location.replace(getRoleDashboardPath(parsed.role));
+          return;
+        }
+      } catch {}
+    }
 
     queueMicrotask(() => {
       if (userStr) {

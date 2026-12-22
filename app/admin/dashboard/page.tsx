@@ -55,6 +55,7 @@ import {
 } from "lucide-react";
 import { QUALIFICATIONS_LIST } from "../../constants/qualifications";
 import { API_ENDPOINTS } from "../../constants/endpoints";
+import { clearAuthSession, getRoleDashboardPath, isAdminRole, saveAuthSession } from "../../utils/auth";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import LinkParentModal from "@/components/admin/LinkParentModal";
 import DataWipeTab from "@/components/admin/DataWipeTab";
@@ -613,13 +614,6 @@ export default function AdminDashboard() {
   const [checking, setChecking] = useState(true);
   const [isAuthed, setIsAuthed] = useState(false);
 
-  // Login form
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [showPw, setShowPw] = useState(false);
-  const [loginLoading, setLoginLoading] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
-
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [initialLoading, setInitialLoading] = useState(true);
   const [applicants, setApplicants] = useState<Applicant[]>([]);
@@ -914,24 +908,34 @@ export default function AdminDashboard() {
 
       if (res.ok) {
         const user = await res.json();
-        setCurrentUser(user);
         if (typeof window !== "undefined") {
-          localStorage.setItem("samin_user", JSON.stringify(user));
-          if (user.role === "tutor") {
-            window.location.href = "/tutor/dashboard";
-            return;
-          }
           if (user.must_change_password) {
-            localStorage.setItem("samin_must_change_password", "true");
-            window.location.href = "/change-password";
-            return;
+            saveAuthSession({ user, must_change_password: true });
+            window.location.replace("/change-password");
+            return false;
           }
+          if (!isAdminRole(user.role)) {
+            localStorage.removeItem("samin_admin_logged_in");
+            localStorage.setItem("samin_user", JSON.stringify(user));
+            setIsAuthed(false);
+            window.location.replace(getRoleDashboardPath(user.role));
+            return false;
+          }
+          saveAuthSession({ user });
         }
+        setCurrentUser(user);
+        return true;
       } else if (res.status === 401) {
         console.warn("Session expired or token invalid from GET /api/user");
+        clearAuthSession();
+        setCurrentUser(null);
+        setIsAuthed(false);
+        return false;
       }
+      return true;
     } catch (err) {
       console.error("Error fetching current user (/api/user):", err);
+      return true;
     }
   };
 
@@ -2302,28 +2306,56 @@ export default function AdminDashboard() {
   };
 
   useEffect(() => {
-    const mustChange = typeof window !== "undefined" ? localStorage.getItem("samin_must_change_password") : null;
-    if (mustChange === "true") {
-      window.location.href = "/change-password";
-      return;
-    }
+    const initAdminAuth = async () => {
+      const mustChange = typeof window !== "undefined" ? localStorage.getItem("samin_must_change_password") : null;
+      if (mustChange === "true") {
+        window.location.replace("/change-password");
+        return;
+      }
 
-    const u = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
-    if (u) {
-      try {
-        const parsed = JSON.parse(u);
-        setCurrentUser(parsed);
-        if (parsed.role === "tutor") {
-          window.location.href = "/tutor/dashboard";
+      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+      const u = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
+      let parsedUser: any = null;
+
+      if (u) {
+        try {
+          parsedUser = JSON.parse(u);
+          if (parsedUser?.role && !isAdminRole(parsedUser.role)) {
+            localStorage.removeItem("samin_admin_logged_in");
+            window.location.replace(getRoleDashboardPath(parsedUser.role));
+            return;
+          }
+        } catch {
+          parsedUser = null;
+        }
+      }
+
+      if (!token) {
+        clearAuthSession();
+        setIsAuthed(false);
+        setInitialLoading(false);
+        setChecking(false);
+        if (typeof window !== "undefined") {
+          window.location.replace("/login");
+        }
+        return;
+      }
+
+      // If cached user isn't confirmed admin yet, verify /api/user BEFORE unlocking the Admin UI
+      if (!parsedUser || !isAdminRole(parsedUser.role)) {
+        const verified = await fetchCurrentUser();
+        if (!verified) {
+          setInitialLoading(false);
+          setChecking(false);
+          if (typeof window !== "undefined") {
+            window.location.replace("/login");
+          }
           return;
         }
-      } catch {}
-    }
+      } else {
+        setCurrentUser(parsedUser);
+      }
 
-    const stored = typeof window !== "undefined" ? localStorage.getItem("samin_admin_logged_in") : null;
-    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
-
-    if (stored === "true" || token) {
       if (typeof window !== "undefined") {
         const urlTab = new URLSearchParams(window.location.search).get("tab");
         const validTabs: NavTab[] = ["overview", "applicants", "tutors", "bookings", "sessions", "reports", "changes", "chat_oversight", "data_wipe"];
@@ -2331,14 +2363,24 @@ export default function AdminDashboard() {
           setActiveTab(urlTab as NavTab);
         }
       }
+
       setIsAuthed(true);
-      Promise.all([fetchCurrentUser(), fetchTutorsFromApi(), fetchStudentsFromApi(), fetchTutorStats(), fetchStudentStats(), fetchAdminReports(1), fetchAdminChangeRequests(1)]).finally(() => {
+      setChecking(false);
+
+      Promise.all([
+        fetchCurrentUser(),
+        fetchTutorsFromApi(),
+        fetchStudentsFromApi(),
+        fetchTutorStats(),
+        fetchStudentStats(),
+        fetchAdminReports(1),
+        fetchAdminChangeRequests(1),
+      ]).finally(() => {
         setInitialLoading(false);
       });
-    } else {
-      setInitialLoading(false);
-    }
-    setChecking(false);
+    };
+
+    void initAdminAuth();
   }, []);
 
   const fetchAdminReports = async (page = 1) => {
@@ -2820,98 +2862,6 @@ export default function AdminDashboard() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    setLoginLoading(true);
-
-    const cleanEmail = loginEmail.trim();
-    const cleanPassword = loginPassword;
-
-    try {
-      const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.LOGIN}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          email: cleanEmail,
-          password: cleanPassword,
-        }),
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        // Fallback for hardcoded credentials if backend is offline
-        if ((cleanEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase() || cleanEmail.toLowerCase() === "admin@samin.edu") && cleanPassword === ADMIN_PASSWORD) {
-          localStorage.setItem("samin_admin_logged_in", "true");
-          localStorage.removeItem("samin_must_change_password");
-          setIsAuthed(true);
-          return;
-        }
-
-        const msg = data?.message || "Invalid email or password.";
-        setLoginError(msg);
-        return;
-      }
-
-      // Success from API
-      localStorage.setItem("samin_admin_logged_in", "true");
-      if (data?.token) {
-        localStorage.setItem("samin_auth_token", data.token);
-      }
-      if (data?.user) {
-        localStorage.setItem("samin_user", JSON.stringify(data.user));
-        setCurrentUser(data.user);
-      }
-
-      // Check if user must change password
-      if (data?.must_change_password === true || data?.user?.must_change_password === true) {
-        localStorage.setItem("samin_must_change_password", "true");
-        window.location.href = "/change-password";
-        return;
-      } else {
-        localStorage.removeItem("samin_must_change_password");
-      }
-
-      // If tutor logged in, redirect directly to Tutor Dashboard
-      if (data?.user?.role === "tutor") {
-        window.location.href = "/tutor/dashboard";
-        return;
-      }
-
-      setIsAuthed(true);
-      setInitialLoading(true);
-      Promise.all([fetchCurrentUser(), fetchTutorsFromApi(), fetchStudentsFromApi()]).finally(() => {
-        setInitialLoading(false);
-      });
-      showToast(data?.message || "Welcome back!");
-    } catch (err: any) {
-      console.error("Dashboard login error:", err);
-      // Fallback for hardcoded credentials if backend is offline
-      if ((cleanEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase() || cleanEmail.toLowerCase() === "admin@samin.edu") && cleanPassword === ADMIN_PASSWORD) {
-        localStorage.setItem("samin_admin_logged_in", "true");
-        setIsAuthed(true);
-        setInitialLoading(true);
-        Promise.all([fetchTutorsFromApi(), fetchStudentsFromApi()]).finally(() => {
-          setInitialLoading(false);
-        });
-        return;
-      }
-
-      setLoginError(
-        err?.message?.includes("Failed to fetch")
-          ? `Unable to connect to backend server (${getBackendApiUrl()}).`
-          : (err?.message || "Login failed. Please try again.")
-      );
-    } finally {
-      setLoginLoading(false);
-    }
-  };
-
   const handleLogout = async () => {
     setIsLoggingOut(true);
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
@@ -2928,11 +2878,9 @@ export default function AdminDashboard() {
       }
     }
 
+    clearAuthSession();
     if (typeof window !== "undefined") {
-      localStorage.removeItem("samin_admin_logged_in");
-      localStorage.removeItem("samin_auth_token");
-      localStorage.removeItem("samin_user");
-      window.location.href = "/";
+      window.location.replace("/login");
     }
   };
 
@@ -3232,51 +3180,19 @@ export default function AdminDashboard() {
     );
   }
 
-  /* ── Login screen ── */
-  if (!isAuthed) {
+  /* ── Redirect to unified /login if not authenticated ── */
+  if (checking || !isAuthed) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "linear-gradient(135deg,#f0fdf9 0%,#e6f7f5 50%,#f8fafc 100%)", padding: "1rem", fontFamily: "'Inter',system-ui,sans-serif" }}>
-        <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');*{box-sizing:border-box}`}</style>
-        <div style={{ width: "100%", maxWidth: "420px", background: "#fff", borderRadius: "16px", boxShadow: "0 20px 60px rgba(32,178,164,0.12)", overflow: "hidden" }}>
-          <div style={{ background: "linear-gradient(135deg,#20b2a4,#0d9488)", padding: "2rem", textAlign: "center" }}>
-            <div style={{ width: "3.5rem", height: "3.5rem", borderRadius: "50%", background: "rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 1rem" }}>
-              <ShieldCheck size={28} color="#fff" />
-            </div>
-            <h1 style={{ color: "#fff", fontSize: "1.35rem", fontWeight: 800, margin: 0 }}>Admin Dashboard</h1>
-            <p style={{ color: "rgba(255,255,255,0.8)", fontSize: "0.83rem", margin: "0.3rem 0 0" }}>Samin Home Tutors \u2014 Secure Portal</p>
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#f8fafc", fontFamily: "'Inter',system-ui,sans-serif", color: "#475569", padding: "1.5rem" }}>
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: "0.95rem", fontWeight: 700, marginBottom: "0.5rem" }}>
+            {checking ? "Verifying session…" : "Redirecting to sign in…"}
           </div>
-          <form onSubmit={handleLogin} style={{ padding: "2rem" }}>
-            {loginError && (
-              <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px", padding: "0.7rem 1rem", marginBottom: "1.2rem", color: "#dc2626", fontSize: "0.85rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <AlertCircle size={15} /> {loginError}
-              </div>
-            )}
-            <div style={{ marginBottom: "1rem" }}>
-              <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", display: "block", marginBottom: "0.4rem" }}>Email</label>
-              <input type="email" required value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="admin@samin.com"
-                style={{ width: "100%", padding: "0.65rem 0.85rem", border: "1.5px solid #d1d5db", borderRadius: "8px", fontSize: "0.9rem", outline: "none", boxSizing: "border-box" }} />
-            </div>
-            <div style={{ marginBottom: "1.5rem", position: "relative" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.4rem" }}>
-                <label style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", margin: 0 }}>Password</label>
-                <Link href="/forgot-password" style={{ fontSize: "0.76rem", color: "#0d9488", textDecoration: "none", fontWeight: 600 }}>
-                  Forgot password?
-                </Link>
-              </div>
-              <input type={showPw ? "text" : "password"} required value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="Master password"
-                style={{ width: "100%", padding: "0.65rem 2.5rem 0.65rem 0.85rem", border: "1.5px solid #d1d5db", borderRadius: "8px", fontSize: "0.9rem", outline: "none", boxSizing: "border-box" }} />
-              <button type="button" onClick={() => setShowPw((p) => !p)} style={{ position: "absolute", right: "0.75rem", top: "2.1rem", background: "none", border: "none", cursor: "pointer", color: "#6b7280" }}>
-                {showPw ? <Eye size={16} /> : <EyeOff size={16} />}
-              </button>
-            </div>
-            <button type="submit" disabled={loginLoading}
-              style={{ width: "100%", padding: "0.8rem", background: loginLoading ? "#9ca3af" : "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", border: "none", borderRadius: "8px", fontWeight: 700, fontSize: "0.95rem", cursor: loginLoading ? "not-allowed" : "pointer" }}>
-              {loginLoading ? "Signing in\u2026" : "Sign In to Dashboard"}
-            </button>
-            <div style={{ textAlign: "center", marginTop: "1.2rem" }}>
-              <Link href="/" style={{ color: "#20b2a4", fontSize: "0.82rem", textDecoration: "none", fontWeight: 600 }}>\u2190 Back to Public Website</Link>
-            </div>
-          </form>
+          {!checking && (
+            <Link href="/login" style={{ color: "#0d9488", fontWeight: 700, fontSize: "0.86rem", textDecoration: "none" }}>
+              Go to Login →
+            </Link>
+          )}
         </div>
       </div>
     );

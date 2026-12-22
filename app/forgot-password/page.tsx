@@ -344,10 +344,10 @@ export default function ForgotPasswordPage() {
 
               <div style={{ textAlign: "center", marginTop: "0.25rem" }}>
                 <Link
-                  href="/"
+                  href="/login"
                   style={{
                     fontSize: "0.8rem",
-                    color: "#64748b",
+                    color: "#0d9488",
                     textDecoration: "none",
                     fontWeight: 600,
                   }}
