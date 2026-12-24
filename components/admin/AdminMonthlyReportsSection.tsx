@@ -4,11 +4,13 @@ import { useState, useEffect, useCallback } from "react";
 import {
   CalendarClock,
   CheckCircle2,
+  Edit3,
   Eye,
   FileText,
   Filter,
   Lock,
   RefreshCw,
+  Save,
   Send,
   Star,
   Undo2,
@@ -99,13 +101,91 @@ export function AdminMonthlyReportDetailModal({
   const [adminNotes, setAdminNotes] = useState(report.admin_notes || "");
   const [submittingAction, setSubmittingAction] = useState<"publish" | "unpublish" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [editForm, setEditForm] = useState({
+    subject: report.subject || "",
+    overall_progress: report.overall_progress || "",
+    topics_covered: report.topics_covered || "",
+    strengths: report.strengths || "",
+    areas_for_improvement: report.areas_for_improvement || "",
+    homework_completion: report.homework_completion || "good",
+    overall_rating: Number(report.overall_rating ?? 5),
+    goals_for_next_month: report.goals_for_next_month || "",
+    notes_for_parents: report.notes_for_parents || "",
+    admin_notes: report.admin_notes || "",
+  });
 
   useEffect(() => {
     setAdminNotes(report.admin_notes || "");
     setActionError(null);
-  }, [report.id, report.admin_notes]);
+    setIsEditing(false);
+    setEditForm({
+      subject: report.subject || "",
+      overall_progress: report.overall_progress || "",
+      topics_covered: report.topics_covered || "",
+      strengths: report.strengths || "",
+      areas_for_improvement: report.areas_for_improvement || "",
+      homework_completion: report.homework_completion || "good",
+      overall_rating: Number(report.overall_rating ?? 5),
+      goals_for_next_month: report.goals_for_next_month || "",
+      notes_for_parents: report.notes_for_parents || "",
+      admin_notes: report.admin_notes || "",
+    });
+  }, [report]);
 
   const badge = statusBadgeStyle(report.status);
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (report.status === "published") {
+      setActionError("Published monthly reports cannot be edited. Unpublish it first before making changes.");
+      return;
+    }
+    setIsSavingEdit(true);
+    setActionError(null);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.ADMIN.MONTHLY_REPORT_BY_ID(report.id)}`, {
+        method: "PATCH",
+        headers: {
+          ...getAuthHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          subject: editForm.subject.trim(),
+          overall_progress: editForm.overall_progress.trim(),
+          topics_covered: editForm.topics_covered.trim() || null,
+          strengths: editForm.strengths.trim() || null,
+          areas_for_improvement: editForm.areas_for_improvement.trim() || null,
+          homework_completion: editForm.homework_completion,
+          overall_rating: Number(editForm.overall_rating),
+          goals_for_next_month: editForm.goals_for_next_month.trim() || null,
+          notes_for_parents: editForm.notes_for_parents.trim() || null,
+          admin_notes: editForm.admin_notes.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const firstErr = data?.errors
+          ? (Object.values(data.errors).flat()[0] as string | undefined)
+          : undefined;
+        setActionError(firstErr || data?.message || "Failed to update monthly report.");
+        return;
+      }
+      const updatedReport: AdminMonthlyReport = data?.monthly_report || {
+        ...report,
+        ...editForm,
+      };
+      onUpdated(updatedReport);
+      setIsEditing(false);
+      showToast(data?.message || "Monthly report updated successfully.");
+    } catch (err: any) {
+      setActionError(err?.message || "Network error occurred.");
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
 
   const handlePublishToggle = async (action: "publish" | "unpublish") => {
     setSubmittingAction(action);
@@ -284,132 +364,259 @@ export function AdminMonthlyReportDetailModal({
             )}
           </div>
 
-          {/* Narrative Sections */}
-          {[
-            { label: "Overall Progress", value: report.overall_progress },
-            { label: "Topics Covered", value: report.topics_covered },
-            { label: "Strengths", value: report.strengths },
-            { label: "Areas for Improvement", value: report.areas_for_improvement },
-            { label: "Goals for Next Month", value: report.goals_for_next_month },
-            { label: "Notes for Parents", value: report.notes_for_parents },
-          ]
-            .filter((item) => item.value)
-            .map((item) => (
-              <div key={item.label} style={{ background: "#f8fafc", borderRadius: "10px", padding: "0.8rem 1rem", border: "1px solid #e2e8f0" }}>
-                <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: "0.25rem" }}>
-                  {item.label}
+          {/* Narrative Sections OR Edit Form */}
+          {isEditing ? (
+            <form onSubmit={handleSaveEdit} style={{ display: "flex", flexDirection: "column", gap: "0.85rem", borderTop: "1px solid #e2e8f0", paddingTop: "0.85rem" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Subject *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.subject}
+                    onChange={(e) => setEditForm((p) => ({ ...p, subject: e.target.value }))}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.83rem" }}
+                  />
                 </div>
-                <div style={{ fontSize: "0.85rem", color: "#0f172a", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
-                  {item.value}
+                <div>
+                  <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Homework Completion</label>
+                  <select
+                    value={editForm.homework_completion}
+                    onChange={(e) => setEditForm((p) => ({ ...p, homework_completion: e.target.value }))}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.83rem", background: "#fff" }}
+                  >
+                    <option value="excellent">Excellent</option>
+                    <option value="good">Good</option>
+                    <option value="satisfactory">Satisfactory</option>
+                    <option value="needs_improvement">Needs Improvement</option>
+                    <option value="not_applicable">Not Applicable</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Overall Rating (1–5)</label>
+                  <select
+                    value={editForm.overall_rating}
+                    onChange={(e) => setEditForm((p) => ({ ...p, overall_rating: Number(e.target.value) }))}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.83rem", background: "#fff" }}
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>{n} / 5</option>
+                    ))}
+                  </select>
                 </div>
               </div>
-            ))}
 
-          {/* Admin Notes & Publish Controls */}
-          <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "0.95rem" }}>
-            <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
-              Admin Review Notes (visible to parents when published)
-            </label>
-            <textarea
-              rows={2}
-              value={adminNotes}
-              onChange={(e) => setAdminNotes(e.target.value)}
-              placeholder="Optional academic team review notes..."
-              style={{
-                width: "100%",
-                padding: "0.55rem 0.75rem",
-                borderRadius: "8px",
-                border: "1.5px solid #cbd5e1",
-                fontSize: "0.83rem",
-                fontFamily: "inherit",
-                resize: "vertical",
-                outline: "none",
-              }}
-            />
+              {[
+                { key: "overall_progress", label: "Overall Progress *", required: true, rows: 3 },
+                { key: "topics_covered", label: "Topics Covered", required: false, rows: 2 },
+                { key: "strengths", label: "Strengths", required: false, rows: 2 },
+                { key: "areas_for_improvement", label: "Areas for Improvement", required: false, rows: 2 },
+                { key: "goals_for_next_month", label: "Goals for Next Month", required: false, rows: 2 },
+                { key: "notes_for_parents", label: "Notes for Parents", required: false, rows: 2 },
+                { key: "admin_notes", label: "Admin Review Notes", required: false, rows: 2 },
+              ].map((field) => (
+                <div key={field.key}>
+                  <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>
+                    {field.label}
+                  </label>
+                  <textarea
+                    rows={field.rows}
+                    required={field.required}
+                    value={(editForm as any)[field.key]}
+                    onChange={(e) => setEditForm((p) => ({ ...p, [field.key]: e.target.value }))}
+                    style={{ width: "100%", padding: "0.52rem 0.75rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.83rem", fontFamily: "inherit", resize: "vertical" }}
+                  />
+                </div>
+              ))}
 
-            {actionError && (
-              <div
-                style={{
-                  marginTop: "0.65rem",
-                  background: "#fef2f2",
-                  border: "1px solid #fecaca",
-                  color: "#b91c1c",
-                  padding: "0.55rem 0.8rem",
-                  borderRadius: "8px",
-                  fontSize: "0.8rem",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "0.4rem",
-                }}
-              >
-                <AlertCircle size={14} /> {actionError}
+              {actionError && (
+                <div
+                  style={{
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    color: "#b91c1c",
+                    padding: "0.55rem 0.8rem",
+                    borderRadius: "8px",
+                    fontSize: "0.8rem",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.4rem",
+                  }}
+                >
+                  <AlertCircle size={14} /> {actionError}
+                </div>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.55rem" }}>
+                <button
+                  type="button"
+                  disabled={isSavingEdit}
+                  onClick={() => { setIsEditing(false); setActionError(null); }}
+                  style={{ padding: "0.5rem 0.95rem", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", color: "#475569", fontSize: "0.82rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEdit}
+                  style={{ padding: "0.5rem 1.05rem", borderRadius: "8px", border: "none", background: "#0d9488", color: "#fff", fontSize: "0.82rem", fontWeight: 700, cursor: isSavingEdit ? "wait" : "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}
+                >
+                  <Save size={14} /> {isSavingEdit ? "Saving..." : "Save Changes"}
+                </button>
               </div>
-            )}
+            </form>
+          ) : (
+            <>
+              {[
+                { label: "Overall Progress", value: report.overall_progress },
+                { label: "Topics Covered", value: report.topics_covered },
+                { label: "Strengths", value: report.strengths },
+                { label: "Areas for Improvement", value: report.areas_for_improvement },
+                { label: "Goals for Next Month", value: report.goals_for_next_month },
+                { label: "Notes for Parents", value: report.notes_for_parents },
+              ]
+                .filter((item) => item.value)
+                .map((item) => (
+                  <div key={item.label} style={{ background: "#f8fafc", borderRadius: "10px", padding: "0.8rem 1rem", border: "1px solid #e2e8f0" }}>
+                    <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: "0.25rem" }}>
+                      {item.label}
+                    </div>
+                    <div style={{ fontSize: "0.85rem", color: "#0f172a", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                      {item.value}
+                    </div>
+                  </div>
+                ))}
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", marginTop: "0.9rem", flexWrap: "wrap" }}>
-              <div style={{ fontSize: "0.75rem", color: "#64748b", display: "flex", alignItems: "center", gap: "0.35rem" }}>
-                <Lock size={13} />
-                {report.status === "draft"
-                  ? "Draft report — waiting for tutor submission before publishing."
-                  : report.status === "published"
-                    ? "Visible to linked parent(s). Students never see monthly reports."
-                    : "Submitted by tutor — ready for admin review & publishing."}
-              </div>
+              {/* Admin Notes & Publish Controls */}
+              <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "0.95rem" }}>
+                <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.35rem" }}>
+                  Admin Review Notes (visible to parents when published)
+                </label>
+                <textarea
+                  rows={2}
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  placeholder="Optional academic team review notes..."
+                  style={{
+                    width: "100%",
+                    padding: "0.55rem 0.75rem",
+                    borderRadius: "8px",
+                    border: "1.5px solid #cbd5e1",
+                    fontSize: "0.83rem",
+                    fontFamily: "inherit",
+                    resize: "vertical",
+                    outline: "none",
+                  }}
+                />
 
-              <div style={{ display: "flex", gap: "0.55rem" }}>
-                {report.status === "published" ? (
-                  <button
-                    type="button"
-                    disabled={submittingAction !== null}
-                    onClick={() => handlePublishToggle("unpublish")}
+                {actionError && (
+                  <div
                     style={{
-                      padding: "0.52rem 1rem",
+                      marginTop: "0.65rem",
+                      background: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      color: "#b91c1c",
+                      padding: "0.55rem 0.8rem",
                       borderRadius: "8px",
-                      border: "1px solid #f59e0b",
-                      background: "#fffbeb",
-                      color: "#b45309",
-                      fontSize: "0.82rem",
-                      fontWeight: 700,
-                      cursor: submittingAction ? "wait" : "pointer",
-                      display: "inline-flex",
+                      fontSize: "0.8rem",
+                      display: "flex",
                       alignItems: "center",
                       gap: "0.4rem",
                     }}
                   >
-                    <Undo2 size={14} />
-                    {submittingAction === "unpublish" ? "Unpublishing..." : "Unpublish from Parent Portal"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={submittingAction !== null || report.status === "draft"}
-                    onClick={() => handlePublishToggle("publish")}
-                    style={{
-                      padding: "0.52rem 1.1rem",
-                      borderRadius: "8px",
-                      border: "none",
-                      background: report.status === "draft" ? "#cbd5e1" : "#0d9488",
-                      color: "#fff",
-                      fontSize: "0.82rem",
-                      fontWeight: 700,
-                      cursor:
-                        report.status === "draft"
-                          ? "not-allowed"
-                          : submittingAction
-                            ? "wait"
-                            : "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.4rem",
-                    }}
-                  >
-                    <Send size={14} />
-                    {submittingAction === "publish" ? "Publishing..." : "Publish to Parent(s)"}
-                  </button>
+                    <AlertCircle size={14} /> {actionError}
+                  </div>
                 )}
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", marginTop: "0.9rem", flexWrap: "wrap" }}>
+                  <div style={{ fontSize: "0.75rem", color: "#64748b", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                    <Lock size={13} />
+                    {report.status === "draft"
+                      ? "Draft report — waiting for tutor submission before publishing."
+                      : report.status === "published"
+                        ? "Published reports cannot be edited directly — unpublish first."
+                        : "Submitted by tutor — ready for admin review, editing & publishing."}
+                  </div>
+
+                  <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap" }}>
+                    {report.status !== "published" && (
+                      <button
+                        type="button"
+                        disabled={submittingAction !== null}
+                        onClick={() => { setIsEditing(true); setActionError(null); }}
+                        style={{
+                          padding: "0.52rem 0.95rem",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          background: "#f8fafc",
+                          color: "#0f172a",
+                          fontSize: "0.82rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                        }}
+                      >
+                        <Edit3 size={14} /> Edit Report
+                      </button>
+                    )}
+
+                    {report.status === "published" ? (
+                      <button
+                        type="button"
+                        disabled={submittingAction !== null}
+                        onClick={() => handlePublishToggle("unpublish")}
+                        style={{
+                          padding: "0.52rem 1rem",
+                          borderRadius: "8px",
+                          border: "1px solid #f59e0b",
+                          background: "#fffbeb",
+                          color: "#b45309",
+                          fontSize: "0.82rem",
+                          fontWeight: 700,
+                          cursor: submittingAction ? "wait" : "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.4rem",
+                        }}
+                      >
+                        <Undo2 size={14} />
+                        {submittingAction === "unpublish" ? "Unpublishing..." : "Unpublish from Parent Portal"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={submittingAction !== null || report.status === "draft"}
+                        onClick={() => handlePublishToggle("publish")}
+                        style={{
+                          padding: "0.52rem 1.1rem",
+                          borderRadius: "8px",
+                          border: "none",
+                          background: report.status === "draft" ? "#cbd5e1" : "#0d9488",
+                          color: "#fff",
+                          fontSize: "0.82rem",
+                          fontWeight: 700,
+                          cursor:
+                            report.status === "draft"
+                              ? "not-allowed"
+                              : submittingAction
+                                ? "wait"
+                                : "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.4rem",
+                        }}
+                      >
+                        <Send size={14} />
+                        {submittingAction === "publish" ? "Publishing..." : "Publish to Parent(s)"}
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            </>
+          )}
         </div>
       </div>
     </div>

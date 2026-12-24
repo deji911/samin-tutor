@@ -853,6 +853,7 @@ export default function TutorDashboard() {
 
       const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.MONTHLY_REPORTS}?${params.toString()}`, {
         headers: getAuthHeaders(),
+        cache: "no-store",
       });
       if (res.ok) {
         const data = await res.json();
@@ -887,6 +888,7 @@ export default function TutorDashboard() {
       const baseUrl = getBackendApiUrl();
       const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.STUDENT_MONTHLY_REPORTS(student.id)}`, {
         headers: getAuthHeaders(),
+        cache: "no-store",
       });
       if (res.ok) {
         const data = await res.json();
@@ -1043,14 +1045,25 @@ export default function TutorDashboard() {
       const baseUrl = getBackendApiUrl();
       const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.MONTHLY_REPORT_BY_ID(report.id)}`, {
         headers: getAuthHeaders(),
+        cache: "no-store",
       });
       if (res.ok) {
         const data = await res.json();
+        const freshReport: MonthlyReport = data?.monthly_report || report;
         setViewingMonthlyReport({
-          report: data?.monthly_report || report,
+          report: freshReport,
           metrics: data?.month_metrics || null,
           loading: false,
         });
+        setMonthlyReports((prev) => prev.map((r) => (r.id === freshReport.id ? { ...r, ...freshReport } : r)));
+        setViewingStudentMonthlyReports((prev) =>
+          prev
+            ? {
+                ...prev,
+                reports: prev.reports.map((r) => (r.id === freshReport.id ? { ...r, ...freshReport } : r)),
+              }
+            : null
+        );
       } else {
         setViewingMonthlyReport((prev) => (prev ? { ...prev, loading: false } : null));
       }
@@ -1058,6 +1071,22 @@ export default function TutorDashboard() {
       setViewingMonthlyReport((prev) => (prev ? { ...prev, loading: false } : null));
     }
   };
+
+  // Auto-refresh monthly reports when tutor returns to the tab/window so admin publish/unpublish changes appear immediately
+  useEffect(() => {
+    if (!isAuthed || activeTab !== "monthly_reports") return;
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void fetchMonthlyReports({ page: monthlyReportsPage });
+      }
+    };
+    window.addEventListener("focus", handleFocusOrVisible);
+    document.addEventListener("visibilitychange", handleFocusOrVisible);
+    return () => {
+      window.removeEventListener("focus", handleFocusOrVisible);
+      document.removeEventListener("visibilitychange", handleFocusOrVisible);
+    };
+  }, [isAuthed, activeTab, monthlyReportsPage]);
 
   /* ── Fetch Tutor Change Requests: GET /api/tutor/change-requests ── */
   const fetchChangeRequests = async () => {
@@ -4732,7 +4761,7 @@ export default function TutorDashboard() {
                                   </span>
                                 )}
                                 <span>
-                                  {rep.published_at
+                                  {rep.status === "published" && rep.published_at
                                     ? `Published ${new Date(rep.published_at).toLocaleDateString()}`
                                     : rep.submitted_at
                                       ? `Submitted ${new Date(rep.submitted_at).toLocaleDateString()}`
