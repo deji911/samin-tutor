@@ -1226,8 +1226,12 @@ export default function TutorDashboard() {
           const rawBackendPhoto =
             data.tutor.tutor_profile?.profile_photo_url ||
             data.tutor.profile_photo_url ||
+            data.tutor.profile_photo ||
+            data.tutor.avatar ||
             data.tutor.photo_url ||
             data.tutor.photo ||
+            data.profile_photo_url ||
+            data.tutor_profile?.profile_photo_url ||
             data.tutor.tutor_profile?.profile_photo_path ||
             data.tutor.profile_photo_path ||
             null;
@@ -1279,6 +1283,28 @@ export default function TutorDashboard() {
               profile_photo_url: finalPhoto,
             };
           });
+
+          if (!resolvedBackendPhoto && data.tutor.id) {
+            fetch(`${baseUrl}${API_ENDPOINTS.PUBLIC.TUTOR_BY_ID(data.tutor.id)}`, {
+              headers: { Accept: "application/json" },
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((pub) => {
+                const pubRaw =
+                  pub?.tutor?.profile_photo_url ||
+                  pub?.profile_photo_url ||
+                  pub?.data?.profile_photo_url ||
+                  pub?.tutor?.tutor_profile?.profile_photo_url ||
+                  null;
+                const pubPhoto = resolveTutorPhotoUrl(pubRaw, baseUrl);
+                if (pubPhoto) {
+                  setTutorProfile((prev) =>
+                    prev && !prev.profile_photo_url ? { ...prev, profile_photo_url: pubPhoto } : prev
+                  );
+                }
+              })
+              .catch(() => {});
+          }
         }
         if (data.stats) setStats(data.stats);
         if (Array.isArray(data.weekly_timetable)) setWeeklyTimetable(data.weekly_timetable);
@@ -2552,21 +2578,47 @@ export default function TutorDashboard() {
         return;
       }
 
-      // Verify /api/user if storedUser wasn't cached yet
-      if (!parsedUser) {
+      const syncUserFromApi = async () => {
         try {
           const baseUrl = getBackendApiUrl();
           const res = await fetch(`${baseUrl}${API_ENDPOINTS.AUTH.USER}`, { headers: getAuthHeaders() });
           if (res.ok) {
-            parsedUser = await res.json();
-            saveAuthSession({ user: parsedUser, must_change_password: parsedUser?.must_change_password });
-            if (parsedUser?.must_change_password) {
-              window.location.replace("/change-password");
-              return;
-            }
-            if (parsedUser?.role && parsedUser.role !== "tutor") {
-              window.location.replace(getRoleDashboardPath(parsedUser.role));
-              return;
+            const freshUser = await res.json();
+            const userObj = freshUser?.user || freshUser;
+            const freshPhoto = resolveTutorPhotoUrl(
+              userObj?.tutor_profile?.profile_photo_url ||
+                userObj?.profile_photo_url ||
+                userObj?.profile_photo ||
+                userObj?.avatar ||
+                userObj?.photo_url ||
+                userObj?.tutor_profile?.profile_photo_path ||
+                userObj?.profile_photo_path,
+              baseUrl
+            );
+            if (userObj) {
+              saveAuthSession({
+                user: freshPhoto
+                  ? {
+                      ...userObj,
+                      profile_photo_url: freshPhoto,
+                      tutor_profile: { ...(userObj.tutor_profile || {}), profile_photo_url: freshPhoto },
+                    }
+                  : userObj,
+                must_change_password: userObj?.must_change_password,
+              });
+              if (userObj?.must_change_password) {
+                window.location.replace("/change-password");
+                return;
+              }
+              if (userObj?.role && userObj.role !== "tutor") {
+                window.location.replace(getRoleDashboardPath(userObj.role));
+                return;
+              }
+              if (freshPhoto) {
+                setTutorProfile((prev) =>
+                  prev ? { ...prev, profile_photo_url: freshPhoto } : prev
+                );
+              }
             }
           } else if (res.status === 401) {
             clearAuthSession();
@@ -2580,6 +2632,19 @@ export default function TutorDashboard() {
           }
         } catch {
           // continue cleanly
+        }
+      };
+
+      // Verify /api/user if storedUser wasn't cached yet
+      if (!parsedUser) {
+        await syncUserFromApi();
+        const refreshed = typeof window !== "undefined" ? localStorage.getItem("samin_user") : null;
+        if (refreshed) {
+          try {
+            parsedUser = JSON.parse(refreshed);
+          } catch {
+            parsedUser = null;
+          }
         }
       }
 
@@ -2607,6 +2672,7 @@ export default function TutorDashboard() {
       setChecking(false);
 
       Promise.all([
+        syncUserFromApi(),
         fetchDashboardData(),
         fetchStudents(),
         fetchSessions(1),
