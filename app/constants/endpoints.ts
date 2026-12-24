@@ -8,6 +8,7 @@ export const API_ENDPOINTS = {
     LOGOUT: "/api/logout",
     CHANGE_PASSWORD: "/api/change-password",
     FORGOT_PASSWORD: "/api/forgot-password",
+    RESET_PASSWORD: "/api/reset-password",
     STUDENTS_REGISTER: "/api/students/register",
     TUTORS_REGISTER: "/api/tutors/register",
     PARENTS_REGISTER: "/api/parents/register",

@@ -35,12 +35,20 @@ export default function LoginPage() {
   const [loginSuccess, setLoginSuccess] = useState(false);
   const [loggedInRole, setLoggedInRole] = useState<string | undefined>(undefined);
   const [existingUser, setExistingUser] = useState<AuthUser | null>(null);
+  const [isResetRedirect, setIsResetRedirect] = useState(false);
 
   useEffect(() => {
     const token = getStoredToken();
     const user = getStoredUser();
     if (token && user?.role) {
       setExistingUser(user);
+    }
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("reset") === "1") {
+        setIsResetRedirect(true);
+        setPassword("");
+      }
     }
   }, []);
 
@@ -210,6 +218,26 @@ export default function LoginPage() {
                   </p>
                 </div>
 
+                {isResetRedirect && !errorMsg && (
+                  <div
+                    style={{
+                      background: "#f0fdf4",
+                      border: "1px solid #bbf7d0",
+                      color: "#15803d",
+                      padding: "0.65rem 0.85rem",
+                      borderRadius: "10px",
+                      fontSize: "0.8rem",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.45rem",
+                      marginBottom: "0.95rem",
+                    }}
+                  >
+                    <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                    <span>Password reset successful. Please enter your new password to sign in.</span>
+                  </div>
+                )}
+
                 {errorMsg && (
                   <div className="login-error-box">
                     <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "1px" }} />
@@ -250,8 +278,9 @@ export default function LoginPage() {
                       <Lock size={16} className="login-input-icon" />
                       <input
                         id="loginPassword"
+                        name={isResetRedirect ? "login_password_fresh" : "password"}
                         type={showPassword ? "text" : "password"}
-                        autoComplete="current-password"
+                        autoComplete={isResetRedirect ? "new-password" : "current-password"}
                         required
                         placeholder="Enter your password"
                         className="login-input login-input-with-icon login-input-with-toggle"
