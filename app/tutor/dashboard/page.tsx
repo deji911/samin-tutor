@@ -1191,6 +1191,24 @@ export default function TutorDashboard() {
     }
   };
 
+  const resolveTutorPhotoUrl = (raw?: string | null, baseUrl = getBackendApiUrl()): string | null => {
+    if (!raw || typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (
+      trimmed.startsWith("http://") ||
+      trimmed.startsWith("https://") ||
+      trimmed.startsWith("blob:") ||
+      trimmed.startsWith("data:")
+    ) {
+      return trimmed;
+    }
+    const cleanBase = baseUrl.replace(/\/+$/, "");
+    if (trimmed.startsWith("/storage/")) return `${cleanBase}${trimmed}`;
+    const cleanPath = trimmed.replace(/^\/?(storage\/)?/, "");
+    return `${cleanBase}/storage/${cleanPath}`;
+  };
+
   /* ── 1. Fetch Dashboard: GET /api/tutor/dashboard ── */
   const fetchDashboardData = async () => {
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
@@ -1205,19 +1223,62 @@ export default function TutorDashboard() {
       if (res.ok) {
         const data = await res.json();
         if (data.tutor) {
-          let photo = data.tutor.tutor_profile?.profile_photo_url || data.tutor.profile_photo_url || data.tutor.photo || tutorProfile?.profile_photo_url;
-          if (!photo && data.tutor.tutor_profile?.profile_photo_path) {
-            const cleanPath = String(data.tutor.tutor_profile.profile_photo_path).replace(/^\/?(storage\/)?/, "");
-            photo = `${baseUrl}/storage/${cleanPath}`;
+          const rawBackendPhoto =
+            data.tutor.tutor_profile?.profile_photo_url ||
+            data.tutor.profile_photo_url ||
+            data.tutor.photo_url ||
+            data.tutor.photo ||
+            data.tutor.tutor_profile?.profile_photo_path ||
+            data.tutor.profile_photo_path ||
+            null;
+          const resolvedBackendPhoto = resolveTutorPhotoUrl(rawBackendPhoto, baseUrl);
+
+          let storedPhoto: string | null = null;
+          if (typeof window !== "undefined") {
+            try {
+              const rawUser = localStorage.getItem("samin_user");
+              if (rawUser) {
+                const u = JSON.parse(rawUser);
+                storedPhoto = resolveTutorPhotoUrl(
+                  u?.tutor_profile?.profile_photo_url ||
+                    u?.profile_photo_url ||
+                    u?.tutor_profile?.profile_photo_path ||
+                    u?.profile_photo_path,
+                  baseUrl
+                );
+              }
+            } catch {
+              // ignore storage parse error
+            }
           }
-          if (!photo && (String(data.tutor.id) === "2120" || data.tutor.name?.toLowerCase().includes("bamidele"))) {
-            photo = "http://localhost:8000/storage/tutor_profiles/KDncaAnyA9Pp6cnN9a1Mbkl0fBGfRYLitbyz4ZYa.jpg";
-          }
-          setTutorProfile((prev) => ({
-            ...prev,
-            ...data.tutor,
-            profile_photo_url: photo,
-          }));
+
+          setTutorProfile((prev) => {
+            const finalPhoto =
+              resolvedBackendPhoto ||
+              prev?.profile_photo_url ||
+              storedPhoto ||
+              null;
+
+            if (typeof window !== "undefined" && finalPhoto) {
+              try {
+                const rawUser = localStorage.getItem("samin_user");
+                if (rawUser) {
+                  const u = JSON.parse(rawUser);
+                  u.profile_photo_url = finalPhoto;
+                  u.tutor_profile = { ...(u.tutor_profile || {}), profile_photo_url: finalPhoto };
+                  localStorage.setItem("samin_user", JSON.stringify(u));
+                }
+              } catch {
+                // ignore
+              }
+            }
+
+            return {
+              ...prev,
+              ...data.tutor,
+              profile_photo_url: finalPhoto,
+            };
+          });
         }
         if (data.stats) setStats(data.stats);
         if (Array.isArray(data.weekly_timetable)) setWeeklyTimetable(data.weekly_timetable);
@@ -2271,7 +2332,17 @@ export default function TutorDashboard() {
       const data = await res.json().catch(() => null);
 
       if (res.ok) {
-        const newPhotoUrl = data?.profile_photo_url || data?.tutor_profile?.profile_photo_url || photoPreview;
+        const rawUploaded =
+          data?.profile_photo_url ||
+          data?.tutor_profile?.profile_photo_url ||
+          data?.tutor?.profile_photo_url ||
+          data?.tutor?.tutor_profile?.profile_photo_url ||
+          data?.photo_url ||
+          data?.url ||
+          data?.profile_photo_path ||
+          data?.tutor_profile?.profile_photo_path ||
+          null;
+        const newPhotoUrl = resolveTutorPhotoUrl(rawUploaded, baseUrl) || photoPreview;
         setTutorProfile((prev) => (prev ? { ...prev, profile_photo_url: newPhotoUrl } : prev));
 
         if (typeof window !== "undefined") {
@@ -2280,7 +2351,7 @@ export default function TutorDashboard() {
             try {
               const u = JSON.parse(storedUser);
               u.profile_photo_url = newPhotoUrl;
-              if (u.tutor_profile) u.tutor_profile.profile_photo_url = newPhotoUrl;
+              u.tutor_profile = { ...(u.tutor_profile || {}), profile_photo_url: newPhotoUrl };
               localStorage.setItem("samin_user", JSON.stringify(u));
             } catch { }
           }
@@ -2524,11 +2595,12 @@ export default function TutorDashboard() {
           levels: Array.isArray(parsedUser.tutor_profile?.levels) ? parsedUser.tutor_profile.levels : prev?.levels || ["All Levels"],
           approval_status: parsedUser.tutor_profile?.approval_status || "approved",
           profile_photo_url:
-            parsedUser.tutor_profile?.profile_photo_url ||
-            parsedUser.profile_photo_url ||
-            (String(parsedUser.id) === "2120" || parsedUser.name?.toLowerCase().includes("bamidele")
-              ? "http://localhost:8000/storage/tutor_profiles/KDncaAnyA9Pp6cnN9a1Mbkl0fBGfRYLitbyz4ZYa.jpg"
-              : prev?.profile_photo_url),
+            resolveTutorPhotoUrl(
+              parsedUser.tutor_profile?.profile_photo_url ||
+                parsedUser.profile_photo_url ||
+                parsedUser.tutor_profile?.profile_photo_path ||
+                parsedUser.profile_photo_path
+            ) || prev?.profile_photo_url || null,
         }));
       }
 
