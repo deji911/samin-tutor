@@ -224,7 +224,45 @@ type TutorPayoutResponse = {
   sessions: TutorPayoutSession[];
 };
 
-type NavTab = "overview" | "schedule" | "students" | "sessions" | "reports" | "requests" | "payouts" | "homework" | "chat" | "profile";
+type NavTab = "overview" | "schedule" | "students" | "sessions" | "reports" | "monthly_reports" | "requests" | "payouts" | "homework" | "chat" | "profile";
+
+type MonthlyReport = {
+  id: number;
+  student_id: number;
+  tutor_id?: number;
+  report_month: string;
+  subject: string;
+  overall_progress: string;
+  topics_covered?: string | null;
+  strengths?: string | null;
+  areas_for_improvement?: string | null;
+  homework_completion?: "excellent" | "good" | "satisfactory" | "needs_improvement" | string | null;
+  overall_rating?: number | null;
+  goals_for_next_month?: string | null;
+  notes_for_parents?: string | null;
+  admin_notes?: string | null;
+  status: "draft" | "submitted" | "published" | string;
+  submitted_at?: string | null;
+  published_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  student?: {
+    id: number;
+    student_name: string;
+    parent_name?: string;
+    level?: string;
+  };
+  publisher?: {
+    id: number;
+    name: string;
+  } | null;
+};
+
+type MonthlyReportMetrics = {
+  total_sessions: number;
+  completed_sessions: number;
+  lesson_reports_count: number;
+};
 
 type AssignmentSubmission = {
   id: number;
@@ -322,6 +360,8 @@ type ChatMessage = {
   deleted_at?: string | null;
   sender: { id: number; name: string; role: string };
   reactions?: Record<string, number> | ChatReaction[] | { emoji: string; user_id: number }[];
+  send_status?: "sending" | "sent" | "failed";
+  retry_payload?: { body?: string; file?: File | null };
 };
 
 const isSuperAdminRole = (role?: string | null) => {
@@ -386,6 +426,8 @@ const statusStyle: Record<string, { bg: string; color: string; border: string; l
   submitted: { bg: "#fffbeb", color: "#b45309", border: "#fde68a", label: "Submitted" },
   graded: { bg: "#ecfdf5", color: "#065f46", border: "#a7f3d0", label: "Graded" },
   overdue: { bg: "#fef2f2", color: "#991b1b", border: "#fecaca", label: "Overdue" },
+  draft: { bg: "#f1f5f9", color: "#475569", border: "#cbd5e1", label: "Draft" },
+  published: { bg: "#ecfdf5", color: "#065f46", border: "#a7f3d0", label: "Published" },
 };
 
 export default function TutorDashboard() {
@@ -475,6 +517,43 @@ export default function TutorDashboard() {
   const [tutorReports, setTutorReports] = useState<LessonReport[]>([]);
   const [loadingTutorReports, setLoadingTutorReports] = useState(false);
   const [reportSearchQuery, setReportSearchQuery] = useState("");
+
+  // Monthly Progress Reports State
+  const [monthlyReports, setMonthlyReports] = useState<MonthlyReport[]>([]);
+  const [loadingMonthlyReports, setLoadingMonthlyReports] = useState(false);
+  const [monthlyReportsPage, setMonthlyReportsPage] = useState(1);
+  const [monthlyReportsLastPage, setMonthlyReportsLastPage] = useState(1);
+  const [monthlyReportsTotal, setMonthlyReportsTotal] = useState(0);
+  const [monthlyFilterStudentId, setMonthlyFilterStudentId] = useState<string>("all");
+  const [monthlyFilterMonth, setMonthlyFilterMonth] = useState<string>("");
+  const [monthlyFilterStatus, setMonthlyFilterStatus] = useState<string>("all");
+  const [showMonthlyReportModal, setShowMonthlyReportModal] = useState(false);
+  const [editingMonthlyReport, setEditingMonthlyReport] = useState<MonthlyReport | null>(null);
+  const [monthlyForm, setMonthlyForm] = useState({
+    student_id: "",
+    report_month: new Date().toISOString().slice(0, 7),
+    subject: "",
+    overall_progress: "",
+    topics_covered: "",
+    strengths: "",
+    areas_for_improvement: "",
+    homework_completion: "good",
+    overall_rating: 5,
+    goals_for_next_month: "",
+    notes_for_parents: "",
+  });
+  const [isSubmittingMonthlyReport, setIsSubmittingMonthlyReport] = useState(false);
+  const [monthlyReportError, setMonthlyReportError] = useState<string | null>(null);
+  const [viewingMonthlyReport, setViewingMonthlyReport] = useState<{
+    report: MonthlyReport;
+    metrics: MonthlyReportMetrics | null;
+    loading: boolean;
+  } | null>(null);
+  const [viewingStudentMonthlyReports, setViewingStudentMonthlyReports] = useState<{
+    student: AssignedStudent | StudentMini;
+    reports: MonthlyReport[];
+    loading: boolean;
+  } | null>(null);
 
   // Change Requests State (GET /api/tutor/change-requests & POST /api/tutor/sessions/{sessionId}/request-change)
   const [changeRequests, setChangeRequests] = useState<ChangeRequest[]>([]);
@@ -744,6 +823,239 @@ export default function TutorDashboard() {
       console.error("Error gathering tutor reports:", err);
     } finally {
       setLoadingTutorReports(false);
+    }
+  };
+
+  /* ── Monthly Progress Reports Handlers ── */
+  const fetchMonthlyReports = async (opts?: {
+    student_id?: string;
+    report_month?: string;
+    status?: string;
+    page?: number;
+  }) => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+    if (!token) return;
+
+    setLoadingMonthlyReports(true);
+    try {
+      const baseUrl = getBackendApiUrl();
+      const params = new URLSearchParams();
+      const stId = opts?.student_id ?? monthlyFilterStudentId;
+      const month = opts?.report_month ?? monthlyFilterMonth;
+      const statusVal = opts?.status ?? monthlyFilterStatus;
+      const pageVal = opts?.page ?? monthlyReportsPage;
+
+      if (stId && stId !== "all") params.append("student_id", stId);
+      if (month) params.append("report_month", month);
+      if (statusVal && statusVal !== "all") params.append("status", statusVal);
+      params.append("per_page", "20");
+      params.append("page", String(pageVal));
+
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.MONTHLY_REPORTS}?${params.toString()}`, {
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const mr = data?.monthly_reports;
+        const list = Array.isArray(mr?.data)
+          ? mr.data
+          : Array.isArray(mr)
+            ? mr
+            : Array.isArray(data?.data)
+              ? data.data
+              : [];
+        setMonthlyReports(list);
+        setMonthlyReportsPage(Number(mr?.current_page || pageVal || 1));
+        setMonthlyReportsLastPage(Number(mr?.last_page || 1));
+        setMonthlyReportsTotal(Number(mr?.total ?? list.length));
+      }
+    } catch (err) {
+      console.error("Error fetching monthly reports:", err);
+    } finally {
+      setLoadingMonthlyReports(false);
+    }
+  };
+
+  const openStudentMonthlyReportsModal = async (student: AssignedStudent | StudentMini) => {
+    setViewingStudentMonthlyReports({
+      student,
+      reports: [],
+      loading: true,
+    });
+
+    try {
+      const baseUrl = getBackendApiUrl();
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.STUDENT_MONTHLY_REPORTS(student.id)}`, {
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data?.monthly_reports)
+          ? data.monthly_reports
+          : Array.isArray(data?.data)
+            ? data.data
+            : [];
+        setViewingStudentMonthlyReports({
+          student,
+          reports: list,
+          loading: false,
+        });
+      } else {
+        setViewingStudentMonthlyReports((prev) => (prev ? { ...prev, loading: false } : null));
+      }
+    } catch (err) {
+      console.error("Failed to fetch student monthly reports:", err);
+      setViewingStudentMonthlyReports((prev) => (prev ? { ...prev, loading: false } : null));
+    }
+  };
+
+  const openCreateMonthlyReportModal = (preselectedStudentId?: number | string, existingReport?: MonthlyReport) => {
+    setMonthlyReportError(null);
+    if (existingReport) {
+      if (existingReport.status === "published") {
+        showToast("Published monthly reports cannot be edited.");
+        return;
+      }
+      setEditingMonthlyReport(existingReport);
+      setMonthlyForm({
+        student_id: String(existingReport.student_id),
+        report_month: existingReport.report_month || new Date().toISOString().slice(0, 7),
+        subject: existingReport.subject || "",
+        overall_progress: existingReport.overall_progress || "",
+        topics_covered: existingReport.topics_covered || "",
+        strengths: existingReport.strengths || "",
+        areas_for_improvement: existingReport.areas_for_improvement || "",
+        homework_completion: existingReport.homework_completion || "good",
+        overall_rating: Number(existingReport.overall_rating) || 5,
+        goals_for_next_month: existingReport.goals_for_next_month || "",
+        notes_for_parents: existingReport.notes_for_parents || "",
+      });
+    } else {
+      setEditingMonthlyReport(null);
+      const targetId = preselectedStudentId
+        ? String(preselectedStudentId)
+        : students.length > 0
+          ? String(students[0].id)
+          : "";
+      const matchedStudent = students.find((s) => String(s.id) === targetId);
+      const defaultSubject = matchedStudent?.subject || tutorProfile?.subjects?.[0] || "";
+      setMonthlyForm({
+        student_id: targetId,
+        report_month: new Date().toISOString().slice(0, 7),
+        subject: defaultSubject,
+        overall_progress: "",
+        topics_covered: "",
+        strengths: "",
+        areas_for_improvement: "",
+        homework_completion: "good",
+        overall_rating: 5,
+        goals_for_next_month: "",
+        notes_for_parents: "",
+      });
+    }
+    setShowMonthlyReportModal(true);
+  };
+
+  const handleSubmitMonthlyReport = async (targetStatus: "draft" | "submitted") => {
+    if (!monthlyForm.student_id) {
+      setMonthlyReportError("Please select a student.");
+      return;
+    }
+    if (!monthlyForm.report_month) {
+      setMonthlyReportError("Please select a report month (YYYY-MM).");
+      return;
+    }
+    if (!monthlyForm.subject.trim()) {
+      setMonthlyReportError("Please enter the subject.");
+      return;
+    }
+    if (!monthlyForm.overall_progress.trim()) {
+      setMonthlyReportError("Please enter an overall progress summary.");
+      return;
+    }
+
+    setMonthlyReportError(null);
+    setIsSubmittingMonthlyReport(true);
+
+    try {
+      const baseUrl = getBackendApiUrl();
+      const payload = {
+        report_month: monthlyForm.report_month,
+        subject: monthlyForm.subject.trim(),
+        overall_progress: monthlyForm.overall_progress.trim(),
+        topics_covered: monthlyForm.topics_covered.trim() || undefined,
+        strengths: monthlyForm.strengths.trim() || undefined,
+        areas_for_improvement: monthlyForm.areas_for_improvement.trim() || undefined,
+        homework_completion: monthlyForm.homework_completion || undefined,
+        overall_rating: Number(monthlyForm.overall_rating) || 5,
+        goals_for_next_month: monthlyForm.goals_for_next_month.trim() || undefined,
+        notes_for_parents: monthlyForm.notes_for_parents.trim() || undefined,
+        status: targetStatus,
+      };
+
+      const res = await fetch(
+        `${baseUrl}${API_ENDPOINTS.TUTOR.STUDENT_MONTHLY_REPORTS(monthlyForm.student_id)}`,
+        {
+          method: "POST",
+          headers: getAuthHeaders(),
+          body: JSON.stringify(payload),
+        }
+      );
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        let msg = data?.message || `Failed to save monthly report (HTTP ${res.status}).`;
+        if (data?.errors && typeof data.errors === "object") {
+          const first = Object.values(data.errors).flat()[0];
+          if (typeof first === "string" && first) msg = first;
+        }
+        setMonthlyReportError(msg);
+        return;
+      }
+
+      showToast(
+        data?.message ||
+        (targetStatus === "submitted"
+          ? "Monthly report submitted to admin for review."
+          : "Monthly report saved as draft.")
+      );
+      setShowMonthlyReportModal(false);
+      setEditingMonthlyReport(null);
+      fetchMonthlyReports({ page: 1 });
+      if (viewingStudentMonthlyReports && String(viewingStudentMonthlyReports.student.id) === String(monthlyForm.student_id)) {
+        openStudentMonthlyReportsModal(viewingStudentMonthlyReports.student);
+      }
+    } catch (err: any) {
+      setMonthlyReportError(err?.message || "Network error saving monthly report.");
+    } finally {
+      setIsSubmittingMonthlyReport(false);
+    }
+  };
+
+  const openViewMonthlyReport = async (report: MonthlyReport) => {
+    setViewingMonthlyReport({
+      report,
+      metrics: null,
+      loading: true,
+    });
+
+    try {
+      const baseUrl = getBackendApiUrl();
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.TUTOR.MONTHLY_REPORT_BY_ID(report.id)}`, {
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setViewingMonthlyReport({
+          report: data?.monthly_report || report,
+          metrics: data?.month_metrics || null,
+          loading: false,
+        });
+      } else {
+        setViewingMonthlyReport((prev) => (prev ? { ...prev, loading: false } : null));
+      }
+    } catch {
+      setViewingMonthlyReport((prev) => (prev ? { ...prev, loading: false } : null));
     }
   };
 
@@ -1378,7 +1690,12 @@ export default function TutorDashboard() {
               : Array.isArray(data?.data)
                 ? data.data
                 : [];
-        setMessages(list);
+        setMessages((prev) => {
+          const pendingOrFailed = prev.filter(
+            (m) => m.conversation_id === convId && (m.send_status === "sending" || m.send_status === "failed")
+          );
+          return [...list, ...pendingOrFailed];
+        });
         const convParticipants = [
           ...(data?.conversation?.other_participants || []),
           ...(data?.conversation?.participants || []),
@@ -1593,42 +1910,98 @@ export default function TutorDashboard() {
     } catch { }
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConversation) return;
-    if (!messageBody.trim() && !messageFile) return;
-
-    setIsSendingMessage(true);
+  const deliverMessage = async (
+    convId: number,
+    tempId: number,
+    bodyText: string,
+    fileToSend: File | null
+  ) => {
     try {
       const baseUrl = getBackendApiUrl();
       const formData = new FormData();
-      if (messageBody.trim()) {
-        formData.append("body", messageBody.trim());
+      if (bodyText) {
+        formData.append("body", bodyText);
       }
-      if (messageFile) {
-        formData.append("attachment", messageFile);
+      if (fileToSend) {
+        formData.append("attachment", fileToSend);
       }
 
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(activeConversation.id)}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, {
         method: "POST",
         headers: getAuthHeadersNoContentType(),
         body: formData,
       });
       if (res.ok) {
-        setMessageBody("");
-        setMessageFile(null);
-        fetchMessages(activeConversation.id, true);
+        const data = await res.json().catch(() => null);
+        const saved = data?.message || data?.data;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                ...(saved && typeof saved === "object" ? saved : m),
+                id: saved?.id ?? m.id,
+                send_status: "sent",
+                retry_payload: undefined,
+              }
+              : m
+          )
+        );
+        fetchMessages(convId, true);
         fetchConversations();
       } else {
-        const data = await res.json().catch(() => null);
-        showToast(data?.message || "Failed to send message.");
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+        );
       }
     } catch (err) {
       console.error("handleSendMessage error:", err);
-      showToast("Error sending message.");
-    } finally {
-      setIsSendingMessage(false);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+      );
     }
+  };
+
+  const handleSendMessage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeConversation) return;
+    const bodyText = messageBody.trim();
+    const fileToSend = messageFile;
+    if (!bodyText && !fileToSend) return;
+
+    const convId = activeConversation.id;
+    const tempId = -Date.now() - Math.floor(Math.random() * 1000);
+    const optimisticMsg: ChatMessage = {
+      id: tempId,
+      conversation_id: convId,
+      body: bodyText,
+      attachment_name: fileToSend?.name,
+      attachment_url: fileToSend ? URL.createObjectURL(fileToSend) : undefined,
+      created_at: new Date().toISOString(),
+      created_at_human: "Just now",
+      sender: {
+        id: tutorProfile?.id || 0,
+        name: tutorProfile?.name || "You",
+        role: "tutor",
+      },
+      send_status: "sending",
+      retry_payload: { body: bodyText, file: fileToSend },
+    };
+
+    setMessageBody("");
+    setMessageFile(null);
+    setMessages((prev) => [...prev, optimisticMsg]);
+    void deliverMessage(convId, tempId, bodyText, fileToSend);
+  };
+
+  const handleRetryMessage = (msg: ChatMessage) => {
+    const convId = msg.conversation_id || activeConversation?.id;
+    if (!convId) return;
+    const bodyText = msg.retry_payload?.body ?? msg.body ?? "";
+    const fileToSend = msg.retry_payload?.file ?? null;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, send_status: "sending" } : m))
+    );
+    void deliverMessage(convId, msg.id, bodyText, fileToSend);
   };
 
   /* ── Resolve Regular Admin Contact & Clean Chat Names (Never Expose super_admin) ── */
@@ -1681,27 +2054,27 @@ export default function TutorDashboard() {
     const senderNameFromMessages =
       activeConversation && isPureAdminConversation(activeConversation)
         ? messages.find(
-            (m) =>
-              m.sender?.id !== tutorProfile?.id &&
-              m.sender?.role !== "tutor" &&
-              isRegularAdminRole(m.sender?.role) &&
-              !isSuperAdminPerson(m.sender) &&
-              !isGenericAdminSupportLabel(m.sender?.name)
-          )?.sender?.name
+          (m) =>
+            m.sender?.id !== tutorProfile?.id &&
+            m.sender?.role !== "tutor" &&
+            isRegularAdminRole(m.sender?.role) &&
+            !isSuperAdminPerson(m.sender) &&
+            !isGenericAdminSupportLabel(m.sender?.name)
+        )?.sender?.name
         : undefined;
 
     const latestAdminSenderName =
       matchedAdminConv?.latest_message?.sender_name &&
-      matchedAdminConv.latest_message.sender_name !== tutorProfile?.name &&
-      !isSuperAdminPerson({ name: matchedAdminConv.latest_message.sender_name }) &&
-      !isGenericAdminSupportLabel(matchedAdminConv.latest_message.sender_name)
+        matchedAdminConv.latest_message.sender_name !== tutorProfile?.name &&
+        !isSuperAdminPerson({ name: matchedAdminConv.latest_message.sender_name }) &&
+        !isGenericAdminSupportLabel(matchedAdminConv.latest_message.sender_name)
         ? matchedAdminConv.latest_message.sender_name
         : undefined;
 
     const supportContactCandidate =
       adminSupportContact &&
-      !isSuperAdminPerson(adminSupportContact) &&
-      !isGenericAdminSupportLabel(adminSupportContact.name)
+        !isSuperAdminPerson(adminSupportContact) &&
+        !isGenericAdminSupportLabel(adminSupportContact.name)
         ? adminSupportContact.name
         : undefined;
 
@@ -1725,8 +2098,8 @@ export default function TutorDashboard() {
     const adminContact = safeSupportContact
       ? { ...safeSupportContact, user_id: safeSupportContact.user_id ?? "admin", student_id: safeSupportContact.student_id ?? "admin", name: resolvedName, role: "admin" }
       : adminInContacts
-      ? { ...adminInContacts, name: resolvedName, role: "admin" }
-      : {
+        ? { ...adminInContacts, name: resolvedName, role: "admin" }
+        : {
           user_id: adminParticipant?.id ?? "admin",
           student_id: adminParticipant?.id ?? "admin",
           name: resolvedName,
@@ -2270,6 +2643,7 @@ export default function TutorDashboard() {
     { tab: "students", icon: <Users size={18} />, label: "My Students", badge: stats.total_students || undefined },
     { tab: "sessions", icon: <CalendarDays size={18} />, label: "All Sessions" },
     { tab: "reports", icon: <FileText size={18} />, label: "Lesson Reports" },
+    { tab: "monthly_reports", icon: <CalendarClock size={18} />, label: "Monthly Reports" },
     { tab: "requests", icon: <RotateCcw size={18} />, label: "Change Requests", badge: pendingRequestsCount || undefined },
     { tab: "payouts", icon: <Clock size={18} />, label: "Teaching Log & Hours" },
     { tab: "homework", icon: <BookOpen size={18} />, label: "Homework", badge: assignments.filter((a) => a.status === "submitted").length || undefined },
@@ -2352,6 +2726,8 @@ export default function TutorDashboard() {
                 setSidebarOpen(false);
                 if (tab === "sessions") fetchSessions(1);
                 if (tab === "students") fetchStudents();
+                if (tab === "reports") fetchTutorReports();
+                if (tab === "monthly_reports") fetchMonthlyReports({ page: 1 });
                 if (tab === "requests") fetchChangeRequests();
                 if (tab === "payouts") fetchTutorPayouts(payoutMonth);
                 if (tab === "homework") fetchAssignments();
@@ -2494,6 +2870,7 @@ export default function TutorDashboard() {
                 {activeTab === "students" && "My Assigned Students"}
                 {activeTab === "sessions" && "Lesson Sessions"}
                 {activeTab === "reports" && "Lesson Reports & Feedback"}
+                {activeTab === "monthly_reports" && "Monthly Progress Reports"}
                 {activeTab === "requests" && "Session Change Requests"}
                 {activeTab === "payouts" && "Teaching Log & Hours"}
                 {activeTab === "homework" && "Homework & Assignments"}
@@ -3496,9 +3873,16 @@ export default function TutorDashboard() {
                             <button
                               onClick={() => openStudentReportsModal(st)}
                               className="action-btn"
-                              style={{ flex: 1, minWidth: "130px", justifyContent: "center", background: "#f8fafc", color: "#0284c7", border: "1.5px solid #bae6fd" }}
+                              style={{ flex: 1, minWidth: "110px", justifyContent: "center", background: "#f8fafc", color: "#0284c7", border: "1.5px solid #bae6fd" }}
                             >
                               <FileText size={14} /> Reports
+                            </button>
+                            <button
+                              onClick={() => openStudentMonthlyReportsModal(st)}
+                              className="action-btn"
+                              style={{ flex: 1, minWidth: "110px", justifyContent: "center", background: "#eff6ff", color: "#1d4ed8", border: "1.5px solid #bfdbfe" }}
+                            >
+                              <CalendarClock size={14} /> Monthly
                             </button>
                           </div>
                         </div>
@@ -4018,6 +4402,239 @@ export default function TutorDashboard() {
                           </div>
                         ))}
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* ══════════════ MONTHLY PROGRESS REPORTS TAB ══════════════ */}
+              {activeTab === "monthly_reports" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.8rem" }}>
+                    <div>
+                      <h2 style={{ fontSize: "1.15rem", fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                        Monthly Progress Reports
+                      </h2>
+                      <p style={{ fontSize: "0.78rem", color: "#64748b", margin: "0.15rem 0 0" }}>
+                        Draft or submit monthly progress summaries for admin review before they are published to parents
+                      </p>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={() => fetchMonthlyReports({ page: monthlyReportsPage })}
+                        disabled={loadingMonthlyReports}
+                        style={{ padding: "0.45rem 0.85rem", borderRadius: "8px", background: "#fff", border: "1px solid #cbd5e1", fontSize: "0.8rem", fontWeight: 600, color: "#475569", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}
+                      >
+                        <RefreshCw size={13} className={loadingMonthlyReports ? "spin" : ""} /> Refresh
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCreateMonthlyReportModal()}
+                        className="action-btn"
+                        style={{ background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", padding: "0.5rem 1rem", fontSize: "0.82rem" }}
+                      >
+                        <Plus size={15} /> Write Monthly Report
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Filter Bar */}
+                  <div className="dash-card" style={{ padding: "0.95rem 1.2rem", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.75rem", justifyContent: "space-between" }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.6rem" }}>
+                      <select
+                        value={monthlyFilterStudentId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setMonthlyFilterStudentId(val);
+                          setMonthlyReportsPage(1);
+                          fetchMonthlyReports({ student_id: val, page: 1 });
+                        }}
+                        style={{ padding: "0.4rem 0.7rem", borderRadius: "8px", border: "1.5px solid #e2e8f0", fontSize: "0.8rem", fontWeight: 600, color: "#0f172a", background: "#fff", outline: "none" }}
+                      >
+                        <option value="all">All Assigned Students</option>
+                        {students.map((st) => (
+                          <option key={st.id} value={String(st.id)}>
+                            {st.student_name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                        <input
+                          type="month"
+                          value={monthlyFilterMonth}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setMonthlyFilterMonth(val);
+                            setMonthlyReportsPage(1);
+                            fetchMonthlyReports({ report_month: val, page: 1 });
+                          }}
+                          style={{ padding: "0.36rem 0.65rem", borderRadius: "8px", border: "1.5px solid #e2e8f0", fontSize: "0.8rem", color: "#0f172a", background: "#fff", outline: "none" }}
+                        />
+                        {monthlyFilterMonth && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMonthlyFilterMonth("");
+                              setMonthlyReportsPage(1);
+                              fetchMonthlyReports({ report_month: "", page: 1 });
+                            }}
+                            style={{ background: "#f1f5f9", border: "none", borderRadius: "6px", padding: "0.35rem 0.55rem", fontSize: "0.72rem", fontWeight: 700, color: "#475569", cursor: "pointer" }}
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                      {(["all", "draft", "submitted", "published"] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => {
+                            setMonthlyFilterStatus(st);
+                            setMonthlyReportsPage(1);
+                            fetchMonthlyReports({ status: st, page: 1 });
+                          }}
+                          style={{
+                            padding: "0.32rem 0.75rem",
+                            borderRadius: "20px",
+                            border: monthlyFilterStatus === st ? "1.5px solid #20b2a4" : "1px solid #e2e8f0",
+                            background: monthlyFilterStatus === st ? "#e8f8f7" : "#fff",
+                            color: monthlyFilterStatus === st ? "#0d9488" : "#475569",
+                            fontSize: "0.75rem",
+                            fontWeight: 700,
+                            textTransform: "capitalize",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Reports List */}
+                  {loadingMonthlyReports ? (
+                    <div style={{ padding: "3rem", textAlign: "center", color: "#64748b" }}>
+                      <div style={{ width: "28px", height: "28px", border: "2.5px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.6rem" }} />
+                      <span style={{ fontSize: "0.82rem" }}>Loading monthly reports…</span>
+                    </div>
+                  ) : monthlyReports.length === 0 ? (
+                    <div className="dash-card" style={{ padding: "3rem 1.5rem", textAlign: "center", color: "#94a3b8" }}>
+                      <CalendarClock size={38} color="#cbd5e1" style={{ margin: "0 auto 0.8rem" }} />
+                      <div style={{ fontSize: "0.95rem", fontWeight: 700, color: "#475569" }}>No Monthly Reports Found</div>
+                      <div style={{ fontSize: "0.78rem", color: "#94a3b8", marginTop: "0.25rem", maxWidth: "450px", margin: "0.25rem auto 1rem" }}>
+                        Create a monthly progress report to summarize a student&apos;s achievements, strengths, and goals for next month.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openCreateMonthlyReportModal()}
+                        className="action-btn"
+                        style={{ background: "#20b2a4", color: "#fff", padding: "0.5rem 1.25rem", margin: "0 auto" }}
+                      >
+                        <Plus size={14} /> Write Monthly Report
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))", gap: "1rem" }}>
+                        {monthlyReports.map((rep) => {
+                          const stBadge = statusStyle[rep.status] || statusStyle.draft;
+                          const isPublished = rep.status === "published";
+                          return (
+                            <div key={rep.id} className="dash-card" style={{ padding: "1.2rem", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "0.5rem" }}>
+                                <div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                                    <span style={{ fontWeight: 800, color: "#0f172a", fontSize: "0.95rem" }}>{rep.subject}</span>
+                                    <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.14rem 0.5rem", borderRadius: "20px", background: stBadge.bg, color: stBadge.color, border: `1px solid ${stBadge.border}`, textTransform: "capitalize" }}>
+                                      {stBadge.label}
+                                    </span>
+                                  </div>
+                                  <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "0.2rem" }}>
+                                    📅 {rep.report_month} • <strong>{rep.student?.student_name || `Student #${rep.student_id}`}</strong>
+                                    {rep.student?.level ? ` (${rep.student.level})` : ""}
+                                  </div>
+                                </div>
+
+                                {rep.overall_rating && (
+                                  <span style={{ fontSize: "0.78rem", color: "#f59e0b", fontWeight: 800, whiteSpace: "nowrap" }}>
+                                    {"★".repeat(Math.min(5, Math.max(1, Number(rep.overall_rating) || 5)))}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div style={{ background: "#f8fafc", padding: "0.65rem 0.8rem", borderRadius: "8px", fontSize: "0.8rem", color: "#334155", lineHeight: 1.5 }}>
+                                {rep.overall_progress}
+                              </div>
+
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", fontSize: "0.72rem", color: "#64748b" }}>
+                                {rep.homework_completion && (
+                                  <span style={{ background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.12rem 0.5rem", borderRadius: "12px", fontWeight: 700, textTransform: "capitalize" }}>
+                                    Homework: {rep.homework_completion.replace(/_/g, " ")}
+                                  </span>
+                                )}
+                                <span>
+                                  {rep.published_at
+                                    ? `Published ${new Date(rep.published_at).toLocaleDateString()}`
+                                    : rep.submitted_at
+                                      ? `Submitted ${new Date(rep.submitted_at).toLocaleDateString()}`
+                                      : "Saved as draft"}
+                                </span>
+                              </div>
+
+                              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginTop: "auto", borderTop: "1px solid #f1f5f9", paddingTop: "0.7rem" }}>
+                                {!isPublished && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCreateMonthlyReportModal(rep.student_id, rep)}
+                                    className="action-btn"
+                                    style={{ background: "#fff", color: "#475569", border: "1px solid #cbd5e1", fontSize: "0.75rem" }}
+                                  >
+                                    <Edit3 size={12} /> Edit
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openViewMonthlyReport(rep)}
+                                  className="action-btn"
+                                  style={{ background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", fontSize: "0.75rem" }}
+                                >
+                                  View Full Report
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {monthlyReportsLastPage > 1 && (
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.8rem", color: "#64748b" }}>
+                          <span>Total: {monthlyReportsTotal} report{monthlyReportsTotal === 1 ? "" : "s"}</span>
+                          <div style={{ display: "flex", gap: "0.4rem" }}>
+                            <button
+                              type="button"
+                              disabled={monthlyReportsPage <= 1}
+                              onClick={() => fetchMonthlyReports({ page: monthlyReportsPage - 1 })}
+                              style={{ padding: "0.35rem 0.75rem", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", cursor: monthlyReportsPage <= 1 ? "not-allowed" : "pointer" }}
+                            >
+                              Previous
+                            </button>
+                            <button
+                              type="button"
+                              disabled={monthlyReportsPage >= monthlyReportsLastPage}
+                              onClick={() => fetchMonthlyReports({ page: monthlyReportsPage + 1 })}
+                              style={{ padding: "0.35rem 0.75rem", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", cursor: monthlyReportsPage >= monthlyReportsLastPage ? "not-allowed" : "pointer" }}
+                            >
+                              Next
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -4830,12 +5447,7 @@ export default function TutorDashboard() {
 
                       {/* Conversation and Students list */}
                       <div style={{ flex: 1, overflowY: "auto" }}>
-                        {loadingConversations && loadingChatContacts ? (
-                          <div style={{ padding: "2rem", textAlign: "center", color: "#64748b", fontSize: "0.8rem" }}>
-                            <div style={{ width: "20px", height: "20px", border: "2px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.8s linear infinite", margin: "0 auto 0.5rem" }} />
-                            Loading students & chats…
-                          </div>
-                        ) : (() => {
+                        {(() => {
                           const contactList = chatContacts.length > 0
                             ? chatContacts
                             : students.map((s) => ({
@@ -4851,30 +5463,30 @@ export default function TutorDashboard() {
                           const studentItems = contactList
                             .filter((contact: any) => !isAnyAdminParticipant(contact) && !isGenericAdminSupportLabel(contact.name))
                             .map((contact) => {
-                            const matchedConv = conversations.find((c) => {
-                              if (contact.conversation_id && c.id === contact.conversation_id) return true;
-                              return c.other_participants?.some((p) => p.id === contact.user_id || p.id === contact.student_id);
-                            });
+                              const matchedConv = conversations.find((c) => {
+                                if (contact.conversation_id && c.id === contact.conversation_id) return true;
+                                return c.other_participants?.some((p) => p.id === contact.user_id || p.id === contact.student_id);
+                              });
 
-                            return {
-                              key: `contact-${contact.user_id || contact.student_id}`,
-                              id: contact.conversation_id || matchedConv?.id || null,
-                              contact,
-                              conversation: matchedConv || null,
-                              hasHistory: Boolean(contact.has_existing_conversation || matchedConv),
-                              name: contact.name,
-                              subject: contact.subject,
-                              subtitle: matchedConv?.latest_message?.body
-                                ? matchedConv.latest_message.body
-                                : matchedConv?.subject
-                                  ? matchedConv.subject
-                                  : contact.subject
-                                    ? `${contact.subject}${contact.level ? ` • ${contact.level}` : ""}`
-                                    : "Assigned Student",
-                              unread_count: matchedConv?.unread_count || 0,
-                              last_message_at: matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
-                            };
-                          });
+                              return {
+                                key: `contact-${contact.user_id || contact.student_id}`,
+                                id: contact.conversation_id || matchedConv?.id || null,
+                                contact,
+                                conversation: matchedConv || null,
+                                hasHistory: Boolean(contact.has_existing_conversation || matchedConv),
+                                name: contact.name,
+                                subject: contact.subject,
+                                subtitle: matchedConv?.latest_message?.body
+                                  ? matchedConv.latest_message.body
+                                  : matchedConv?.subject
+                                    ? matchedConv.subject
+                                    : contact.subject
+                                      ? `${contact.subject}${contact.level ? ` • ${contact.level}` : ""}`
+                                      : "Assigned Student",
+                                unread_count: matchedConv?.unread_count || 0,
+                                last_message_at: matchedConv?.last_message_at || matchedConv?.latest_message?.created_at || null,
+                              };
+                            });
 
                           const { adminContact, matchedAdminConv, resolvedName } = getResolvedAdminEntry();
 
@@ -5105,11 +5717,7 @@ export default function TutorDashboard() {
 
                           {/* Messages Thread Body */}
                           <div style={{ flex: 1, overflowY: "auto", padding: "1.25rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-                            {loadingMessages ? (
-                              <div style={{ textAlign: "center", padding: "2rem", color: "#64748b", fontSize: "0.82rem" }}>
-                                Loading message history…
-                              </div>
-                            ) : messages.length === 0 ? (
+                            {messages.length === 0 && !loadingMessages ? (
                               <div style={{ textAlign: "center", padding: "3rem 1rem", color: "#94a3b8" }}>
                                 <MessageSquare size={32} style={{ margin: "0 auto 0.5rem", opacity: 0.5 }} />
                                 <p style={{ fontSize: "0.85rem", margin: 0 }}>Start the conversation below</p>
@@ -5158,13 +5766,37 @@ export default function TutorDashboard() {
                                       position: "relative",
                                     }}
                                   >
-                                    <span style={{ fontSize: "0.68rem", color: "#94a3b8", marginBottom: "0.2rem" }}>
-                                      {isMe
-                                        ? "You"
-                                        : isSuperAdminPerson(msg.sender) || isGenericAdminSupportLabel(msg.sender?.name)
-                                          ? getResolvedAdminEntry().resolvedName
-                                          : msg.sender?.name} • {msg.created_at_human || new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                                      {msg.edited_at && <span style={{ marginLeft: "0.3rem", fontStyle: "italic" }}>(edited)</span>}
+                                    <span style={{ fontSize: "0.68rem", color: "#94a3b8", marginBottom: "0.2rem", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                                      <span>
+                                        {isMe
+                                          ? "You"
+                                          : isSuperAdminPerson(msg.sender) || isGenericAdminSupportLabel(msg.sender?.name)
+                                            ? getResolvedAdminEntry().resolvedName
+                                            : msg.sender?.name} • {msg.created_at_human || new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                      </span>
+                                      {msg.edited_at && <span style={{ fontStyle: "italic" }}>(edited)</span>}
+                                      {isMe && !isDeleted && (
+                                        msg.send_status === "sending" ? (
+                                          <span title="Sending..." style={{ display: "inline-flex", alignItems: "center", color: "#94a3b8" }}>
+                                            <Clock size={11} />
+                                          </span>
+                                        ) : msg.send_status === "failed" ? (
+                                          <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem", color: "#dc2626", fontWeight: 700 }}>
+                                            <span>Unsent</span>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRetryMessage(msg)}
+                                              style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#dc2626", borderRadius: "4px", padding: "0.05rem 0.35rem", fontSize: "0.66rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}
+                                            >
+                                              <RotateCcw size={10} /> Retry
+                                            </button>
+                                          </span>
+                                        ) : (
+                                          <span title="Sent" style={{ display: "inline-flex", alignItems: "center", color: "#0d9488" }}>
+                                            <Check size={12} />
+                                          </span>
+                                        )
+                                      )}
                                     </span>
 
                                     {/* Message Bubble */}
@@ -5426,7 +6058,7 @@ export default function TutorDashboard() {
 
                               <button
                                 type="submit"
-                                disabled={isSendingMessage || (!messageBody.trim() && !messageFile)}
+                                disabled={!messageBody.trim() && !messageFile}
                                 className="action-btn"
                                 style={{
                                   background: "#20b2a4",
@@ -5434,9 +6066,10 @@ export default function TutorDashboard() {
                                   padding: "0.6rem 1rem",
                                   fontSize: "0.85rem",
                                   opacity: !messageBody.trim() && !messageFile ? 0.6 : 1,
+                                  cursor: !messageBody.trim() && !messageFile ? "not-allowed" : "pointer",
                                 }}
                               >
-                                <Send size={15} /> {isSendingMessage ? "Sending…" : "Send"}
+                                <Send size={15} /> Send
                               </button>
                             </div>
                           </form>
@@ -7280,6 +7913,440 @@ export default function TutorDashboard() {
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════ CREATE / EDIT MONTHLY REPORT MODAL ══════════════ */}
+      {showMonthlyReportModal && (
+        <div
+          style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.7)", backdropFilter: "blur(4px)", zIndex: 1050, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem", animation: "fadeUp 0.2s ease" }}
+          onClick={() => !isSubmittingMonthlyReport && setShowMonthlyReportModal(false)}
+        >
+          <div
+            style={{ background: "#fff", borderRadius: "16px", width: "100%", maxWidth: "620px", maxHeight: "92vh", overflowY: "auto", boxShadow: "0 25px 60px -15px rgba(0,0,0,0.3)", border: "1px solid #e2e8f0", display: "flex", flexDirection: "column" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ background: "linear-gradient(135deg,#0f172a,#1e293b)", color: "#fff", padding: "1.15rem 1.4rem", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.02rem", fontWeight: 800 }}>
+                  {editingMonthlyReport ? "Edit Monthly Progress Report" : "Write Monthly Progress Report"}
+                </h3>
+                <div style={{ fontSize: "0.74rem", color: "#94a3b8", marginTop: "0.15rem" }}>
+                  Submitted reports are reviewed by Admin before becoming visible to parents
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSubmittingMonthlyReport && setShowMonthlyReportModal(false)}
+                style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", width: "28px", height: "28px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div style={{ padding: "1.35rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+              {monthlyReportError && (
+                <div style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", borderRadius: "8px", padding: "0.65rem 0.85rem", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                  <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                  <span>{monthlyReportError}</span>
+                </div>
+              )}
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Student *</label>
+                  <select
+                    value={monthlyForm.student_id}
+                    disabled={Boolean(editingMonthlyReport)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const st = students.find((s) => String(s.id) === val);
+                      const sub = st?.subject || monthlyForm.subject;
+                      setMonthlyForm({ ...monthlyForm, student_id: val, subject: sub });
+                    }}
+                    style={{ width: "100%", padding: "0.52rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.84rem", background: editingMonthlyReport ? "#f1f5f9" : "#fff" }}
+                  >
+                    <option value="">— Select Student —</option>
+                    {students.map((st) => (
+                      <option key={st.id} value={String(st.id)}>
+                        {st.student_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Report Month *</label>
+                  <input
+                    type="month"
+                    value={monthlyForm.report_month}
+                    onChange={(e) => setMonthlyForm({ ...monthlyForm, report_month: e.target.value })}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.84rem" }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Subject *</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Mathematics"
+                    value={monthlyForm.subject}
+                    onChange={(e) => setMonthlyForm({ ...monthlyForm, subject: e.target.value })}
+                    style={{ width: "100%", padding: "0.52rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.84rem" }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Homework</label>
+                  <select
+                    value={monthlyForm.homework_completion}
+                    onChange={(e) => setMonthlyForm({ ...monthlyForm, homework_completion: e.target.value })}
+                    style={{ width: "100%", padding: "0.52rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.84rem", background: "#fff" }}
+                  >
+                    <option value="excellent">Excellent</option>
+                    <option value="good">Good</option>
+                    <option value="satisfactory">Satisfactory</option>
+                    <option value="needs_improvement">Needs Improvement</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Overall Rating</label>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.25rem", height: "36px" }}>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setMonthlyForm({ ...monthlyForm, overall_rating: star })}
+                        style={{ background: "none", border: "none", cursor: "pointer", padding: "0.1rem", fontSize: "1.2rem", color: star <= monthlyForm.overall_rating ? "#f59e0b" : "#cbd5e1" }}
+                      >
+                        ★
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Overall Progress Summary *</label>
+                <textarea
+                  rows={3}
+                  placeholder="Summarize the student's monthly academic progress..."
+                  value={monthlyForm.overall_progress}
+                  onChange={(e) => setMonthlyForm({ ...monthlyForm, overall_progress: e.target.value })}
+                  style={{ width: "100%", padding: "0.55rem 0.75rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.84rem", fontFamily: "inherit", resize: "vertical" }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Topics Covered</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Quadratic factorization, completing the square"
+                  value={monthlyForm.topics_covered}
+                  onChange={(e) => setMonthlyForm({ ...monthlyForm, topics_covered: e.target.value })}
+                  style={{ width: "100%", padding: "0.52rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.84rem" }}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Strengths</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Key strengths shown this month..."
+                    value={monthlyForm.strengths}
+                    onChange={(e) => setMonthlyForm({ ...monthlyForm, strengths: e.target.value })}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.82rem", fontFamily: "inherit" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Areas for Improvement</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Skills or topics needing extra focus..."
+                    value={monthlyForm.areas_for_improvement}
+                    onChange={(e) => setMonthlyForm({ ...monthlyForm, areas_for_improvement: e.target.value })}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.82rem", fontFamily: "inherit" }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Goals for Next Month</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Targets for next month..."
+                    value={monthlyForm.goals_for_next_month}
+                    onChange={(e) => setMonthlyForm({ ...monthlyForm, goals_for_next_month: e.target.value })}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.82rem", fontFamily: "inherit" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "#334155", marginBottom: "0.25rem" }}>Notes for Parents</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Message for parents once published..."
+                    value={monthlyForm.notes_for_parents}
+                    onChange={(e) => setMonthlyForm({ ...monthlyForm, notes_for_parents: e.target.value })}
+                    style={{ width: "100%", padding: "0.5rem 0.7rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", fontSize: "0.82rem", fontFamily: "inherit" }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div style={{ padding: "0.9rem 1.35rem", borderTop: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.6rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                disabled={isSubmittingMonthlyReport}
+                onClick={() => setShowMonthlyReportModal(false)}
+                style={{ padding: "0.5rem 1rem", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", color: "#475569", fontSize: "0.8rem", fontWeight: 600, cursor: "pointer" }}
+              >
+                Cancel
+              </button>
+              <div style={{ display: "flex", gap: "0.55rem" }}>
+                <button
+                  type="button"
+                  disabled={isSubmittingMonthlyReport}
+                  onClick={() => handleSubmitMonthlyReport("draft")}
+                  style={{ padding: "0.5rem 1rem", borderRadius: "8px", border: "1.5px solid #cbd5e1", background: "#fff", color: "#0f172a", fontSize: "0.8rem", fontWeight: 700, cursor: isSubmittingMonthlyReport ? "not-allowed" : "pointer" }}
+                >
+                  Save as Draft
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingMonthlyReport}
+                  onClick={() => handleSubmitMonthlyReport("submitted")}
+                  style={{ padding: "0.5rem 1.15rem", borderRadius: "8px", border: "none", background: isSubmittingMonthlyReport ? "#94a3b8" : "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", fontSize: "0.8rem", fontWeight: 700, cursor: isSubmittingMonthlyReport ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}
+                >
+                  <Send size={13} /> {isSubmittingMonthlyReport ? "Saving…" : "Submit to Admin"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════ VIEW SINGLE MONTHLY REPORT MODAL ══════════════ */}
+      {viewingMonthlyReport && (
+        <div
+          style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.7)", backdropFilter: "blur(4px)", zIndex: 1060, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem", animation: "fadeUp 0.2s ease" }}
+          onClick={() => setViewingMonthlyReport(null)}
+        >
+          <div
+            style={{ background: "#fff", borderRadius: "16px", width: "100%", maxWidth: "600px", maxHeight: "90vh", overflowY: "auto", boxShadow: "0 25px 60px -15px rgba(0,0,0,0.3)", border: "1px solid #e2e8f0" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ background: "linear-gradient(135deg,#0f172a,#1e293b)", color: "#fff", padding: "1.15rem 1.4rem", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#5eead4", textTransform: "uppercase" }}>
+                  Monthly Progress Report • {viewingMonthlyReport.report.report_month}
+                </div>
+                <h3 style={{ margin: "0.15rem 0 0", fontSize: "1.05rem", fontWeight: 800 }}>
+                  {viewingMonthlyReport.report.student?.student_name || `Student #${viewingMonthlyReport.report.student_id}`} — {viewingMonthlyReport.report.subject}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingMonthlyReport(null)}
+                style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", width: "28px", height: "28px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div style={{ padding: "1.35rem", display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+              {viewingMonthlyReport.metrics && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.6rem" }}>
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.6rem", textAlign: "center" }}>
+                    <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#0f172a" }}>{viewingMonthlyReport.metrics.total_sessions}</div>
+                    <div style={{ fontSize: "0.68rem", color: "#64748b", fontWeight: 600 }}>Total Sessions</div>
+                  </div>
+                  <div style={{ background: "#f0fdf9", border: "1px solid #a7f3d0", borderRadius: "8px", padding: "0.6rem", textAlign: "center" }}>
+                    <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#065f46" }}>{viewingMonthlyReport.metrics.completed_sessions}</div>
+                    <div style={{ fontSize: "0.68rem", color: "#047857", fontWeight: 600 }}>Completed</div>
+                  </div>
+                  <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "8px", padding: "0.6rem", textAlign: "center" }}>
+                    <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#1d4ed8" }}>{viewingMonthlyReport.metrics.lesson_reports_count}</div>
+                    <div style={{ fontSize: "0.68rem", color: "#1e40af", fontWeight: 600 }}>Lesson Reports</div>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                <span style={{ fontSize: "0.72rem", fontWeight: 700, padding: "0.18rem 0.6rem", borderRadius: "20px", ...(statusStyle[viewingMonthlyReport.report.status] || statusStyle.draft), textTransform: "capitalize" }}>
+                  {(statusStyle[viewingMonthlyReport.report.status] || statusStyle.draft).label}
+                </span>
+                {viewingMonthlyReport.report.overall_rating && (
+                  <span style={{ color: "#f59e0b", fontWeight: 800, fontSize: "0.9rem" }}>
+                    {"★".repeat(Math.min(5, Math.max(1, Number(viewingMonthlyReport.report.overall_rating) || 5)))} ({viewingMonthlyReport.report.overall_rating}/5)
+                  </span>
+                )}
+              </div>
+
+              <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.8rem" }}>
+                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginBottom: "0.25rem" }}>Overall Progress</div>
+                <div style={{ fontSize: "0.84rem", color: "#0f172a", lineHeight: 1.5 }}>{viewingMonthlyReport.report.overall_progress}</div>
+              </div>
+
+              {viewingMonthlyReport.report.topics_covered && (
+                <div style={{ fontSize: "0.82rem", color: "#334155" }}>
+                  <strong>Topics Covered:</strong> {viewingMonthlyReport.report.topics_covered}
+                </div>
+              )}
+              {viewingMonthlyReport.report.strengths && (
+                <div style={{ fontSize: "0.82rem", color: "#065f46", background: "#f0fdf4", padding: "0.6rem 0.75rem", borderRadius: "8px" }}>
+                  <strong>Strengths:</strong> {viewingMonthlyReport.report.strengths}
+                </div>
+              )}
+              {viewingMonthlyReport.report.areas_for_improvement && (
+                <div style={{ fontSize: "0.82rem", color: "#9a3412", background: "#fff7ed", padding: "0.6rem 0.75rem", borderRadius: "8px" }}>
+                  <strong>Areas for Improvement:</strong> {viewingMonthlyReport.report.areas_for_improvement}
+                </div>
+              )}
+              {viewingMonthlyReport.report.goals_for_next_month && (
+                <div style={{ fontSize: "0.82rem", color: "#1e3a8a", background: "#eff6ff", padding: "0.6rem 0.75rem", borderRadius: "8px" }}>
+                  <strong>Goals for Next Month:</strong> {viewingMonthlyReport.report.goals_for_next_month}
+                </div>
+              )}
+              {viewingMonthlyReport.report.notes_for_parents && (
+                <div style={{ fontSize: "0.82rem", color: "#0f172a", background: "#f8fafc", borderLeft: "3px solid #20b2a4", padding: "0.6rem 0.75rem", borderRadius: "0 8px 8px 0" }}>
+                  <strong>Notes for Parents:</strong> {viewingMonthlyReport.report.notes_for_parents}
+                </div>
+              )}
+              {viewingMonthlyReport.report.admin_notes && (
+                <div style={{ fontSize: "0.8rem", color: "#475569", background: "#f1f5f9", padding: "0.6rem 0.75rem", borderRadius: "8px" }}>
+                  <strong>Admin Notes:</strong> {viewingMonthlyReport.report.admin_notes}
+                  {viewingMonthlyReport.report.publisher?.name && ` — ${viewingMonthlyReport.report.publisher.name}`}
+                </div>
+              )}
+            </div>
+
+            <div style={{ padding: "0.9rem 1.35rem", borderTop: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              {viewingMonthlyReport.report.status !== "published" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rep = viewingMonthlyReport.report;
+                    setViewingMonthlyReport(null);
+                    openCreateMonthlyReportModal(rep.student_id, rep);
+                  }}
+                  style={{ padding: "0.48rem 0.95rem", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", color: "#0f172a", fontSize: "0.8rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}
+                >
+                  <Edit3 size={13} /> Edit Report
+                </button>
+              ) : (
+                <span style={{ fontSize: "0.75rem", color: "#059669", fontWeight: 700 }}>
+                  ✓ Published (Read-only)
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewingMonthlyReport(null)}
+                style={{ padding: "0.48rem 1.1rem", borderRadius: "8px", border: "none", background: "#0f172a", color: "#fff", fontSize: "0.8rem", fontWeight: 700, cursor: "pointer" }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════ STUDENT MONTHLY REPORTS LIST MODAL ══════════════ */}
+      {viewingStudentMonthlyReports && (
+        <div
+          style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.7)", backdropFilter: "blur(4px)", zIndex: 1050, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem", animation: "fadeUp 0.2s ease" }}
+          onClick={() => setViewingStudentMonthlyReports(null)}
+        >
+          <div
+            style={{ background: "#fff", borderRadius: "16px", width: "100%", maxWidth: "560px", maxHeight: "88vh", overflowY: "auto", boxShadow: "0 25px 60px -15px rgba(0,0,0,0.3)", border: "1px solid #e2e8f0" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ background: "linear-gradient(135deg,#0f172a,#1e293b)", color: "#fff", padding: "1.1rem 1.35rem", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 800 }}>
+                  Monthly Reports — {viewingStudentMonthlyReports.student.student_name}
+                </h3>
+                <div style={{ fontSize: "0.73rem", color: "#94a3b8", marginTop: "0.15rem" }}>
+                  Monthly progress summaries written for this student
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingStudentMonthlyReports(null)}
+                style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#fff", width: "28px", height: "28px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div style={{ padding: "1.25rem", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              {viewingStudentMonthlyReports.loading ? (
+                <div style={{ padding: "2rem", textAlign: "center", color: "#64748b", fontSize: "0.82rem" }}>
+                  Loading student monthly reports…
+                </div>
+              ) : viewingStudentMonthlyReports.reports.length === 0 ? (
+                <div style={{ padding: "2rem 1rem", textAlign: "center", color: "#64748b" }}>
+                  <p style={{ fontSize: "0.84rem", margin: "0 0 0.85rem" }}>No monthly reports written for this student yet.</p>
+                </div>
+              ) : (
+                viewingStudentMonthlyReports.reports.map((rep) => {
+                  const stBadge = statusStyle[rep.status] || statusStyle.draft;
+                  return (
+                    <div key={rep.id} style={{ border: "1px solid #e2e8f0", borderRadius: "10px", padding: "0.85rem 1rem", display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                        <div style={{ fontWeight: 800, fontSize: "0.88rem", color: "#0f172a" }}>
+                          {rep.report_month} • {rep.subject}
+                        </div>
+                        <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.12rem 0.48rem", borderRadius: "20px", background: stBadge.bg, color: stBadge.color, border: `1px solid ${stBadge.border}`, textTransform: "capitalize" }}>
+                          {stBadge.label}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "0.78rem", color: "#475569", lineHeight: 1.45 }}>{rep.overall_progress}</div>
+                      <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.45rem", marginTop: "0.2rem" }}>
+                        {rep.status !== "published" && (
+                          <button
+                            type="button"
+                            onClick={() => openCreateMonthlyReportModal(rep.student_id, rep)}
+                            style={{ padding: "0.3rem 0.65rem", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", color: "#334155", fontSize: "0.73rem", fontWeight: 700, cursor: "pointer" }}
+                          >
+                            Edit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openViewMonthlyReport(rep)}
+                          style={{ padding: "0.3rem 0.65rem", borderRadius: "6px", border: "1px solid #99f6e4", background: "#f0fdf9", color: "#0d9488", fontSize: "0.73rem", fontWeight: 700, cursor: "pointer" }}
+                        >
+                          View Details
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div style={{ padding: "0.85rem 1.25rem", borderTop: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <button
+                type="button"
+                onClick={() => openCreateMonthlyReportModal(viewingStudentMonthlyReports.student.id)}
+                style={{ padding: "0.48rem 0.95rem", borderRadius: "8px", border: "none", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", fontSize: "0.8rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}
+              >
+                <Plus size={14} /> Write Monthly Report
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingStudentMonthlyReports(null)}
+                style={{ padding: "0.48rem 1rem", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", color: "#475569", fontSize: "0.8rem", fontWeight: 600, cursor: "pointer" }}
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

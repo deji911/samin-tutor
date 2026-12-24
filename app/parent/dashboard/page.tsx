@@ -33,11 +33,14 @@ import {
   UserPlus,
   Ban,
   CalendarClock,
+  Check,
+  RotateCcw,
 } from "lucide-react";
 import { getBackendApiUrl, clearAuthSession, getRoleDashboardPath } from "../../utils/auth";
 import { API_ENDPOINTS } from "../../constants/endpoints";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import EnrollChildModal, { EnrolledChildResponse } from "@/components/parent/EnrollChildModal";
+import ParentMonthlyReportsSection from "@/components/parent/ParentMonthlyReportsSection";
 
 type ParentStats = {
   total_children: number;
@@ -222,6 +225,8 @@ type ChatMessage = {
     email?: string;
   };
   reactions?: Record<string, number> | ChatReaction[] | string[];
+  send_status?: "sending" | "sent" | "failed";
+  retry_payload?: { body?: string; file?: File | null };
 };
 
 type ChatConversation = {
@@ -369,7 +374,7 @@ export default function ParentDashboard() {
 
   const [parentUser, setParentUser] = useState<ParentUser | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "overview" | "children" | "reports" | "homework" | "attendance" | "requests" | "messages"
+    "overview" | "children" | "reports" | "monthly_reports" | "homework" | "attendance" | "requests" | "messages"
   >("overview");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -1246,7 +1251,12 @@ export default function ParentDashboard() {
             : Array.isArray(data?.data)
               ? data.data
               : [];
-        setMessages(msgs);
+        setMessages((prev) => {
+          const pendingOrFailed = prev.filter(
+            (m) => m.conversation_id === convId && (m.send_status === "sending" || m.send_status === "failed")
+          );
+          return [...msgs, ...pendingOrFailed];
+        });
         fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MARK_READ(convId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
@@ -1260,8 +1270,61 @@ export default function ParentDashboard() {
     }
   };
 
+  const deliverMessage = async (
+    convId: number,
+    tempId: number,
+    bodyText: string,
+    fileToSend: File | null
+  ) => {
+    try {
+      const baseUrl = getBackendApiUrl();
+      const formData = new FormData();
+      if (bodyText) formData.append("body", bodyText);
+      if (fileToSend) formData.append("attachment", fileToSend);
+
+      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${token || ""}`,
+        Accept: "application/json",
+      };
+
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, {
+        method: "POST",
+        headers,
+        body: formData,
+      });
+
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        const saved = data?.message || data?.data;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                  ...(saved && typeof saved === "object" ? saved : m),
+                  id: saved?.id ?? m.id,
+                  send_status: "sent",
+                  retry_payload: undefined,
+                }
+              : m
+          )
+        );
+        fetchMessages(convId, true);
+        fetchConversations();
+      } else {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+        );
+      }
+    } catch {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+      );
+    }
+  };
+
   /* ── Send Message in Conversation (POST /api/chat/conversations/{id}/messages) ── */
-  const handleSendMessage = async (e: React.FormEvent) => {
+  const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConversation) return;
     if (!messageBody.trim() && !messageFile) return;
@@ -1284,45 +1347,25 @@ export default function ParentDashboard() {
         name: parentUser?.name || "Parent",
         role: "parent",
       },
+      send_status: "sending",
+      retry_payload: { body: bodyText, file: fileToSend },
     };
 
-    setMessages((prev) => [...prev, optimisticMsg]);
     setMessageBody("");
     setMessageFile(null);
-    setIsSendingMessage(true);
+    setMessages((prev) => [...prev, optimisticMsg]);
+    void deliverMessage(convId, tempId, bodyText, fileToSend);
+  };
 
-    try {
-      const baseUrl = getBackendApiUrl();
-      const formData = new FormData();
-      if (bodyText) formData.append("body", bodyText);
-      if (fileToSend) formData.append("attachment", fileToSend);
-
-      const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
-      const headers: Record<string, string> = {
-        Authorization: `Bearer ${token || ""}`,
-        Accept: "application/json",
-      };
-
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, {
-        method: "POST",
-        headers,
-        body: formData,
-      });
-
-      if (res.ok) {
-        fetchMessages(convId, true);
-        fetchConversations();
-      } else {
-        const errData = await res.json().catch(() => null);
-        showToast(errData?.message || "Failed to deliver message.");
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      }
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "Error sending message.");
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
-    } finally {
-      setIsSendingMessage(false);
-    }
+  const handleRetryMessage = (msg: ChatMessage) => {
+    const convId = msg.conversation_id || activeConversation?.id;
+    if (!convId) return;
+    const bodyText = msg.retry_payload?.body ?? msg.body ?? "";
+    const fileToSend = msg.retry_payload?.file ?? null;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, send_status: "sending" } : m))
+    );
+    void deliverMessage(convId, msg.id, bodyText, fileToSend);
   };
 
   /* ── Launch Directly into Chat with Contact (POST /api/chat/conversations) ── */
@@ -2386,6 +2429,12 @@ export default function ParentDashboard() {
                 badge: reportsTotal || resolvedReports.length,
               },
               {
+                key: "monthly_reports",
+                label: "Monthly Reports",
+                icon: CalendarClock,
+                badge: null,
+              },
+              {
                 key: "homework",
                 label: "Homework",
                 icon: BookOpen,
@@ -3238,6 +3287,14 @@ export default function ParentDashboard() {
           )}
 
           {/* ── 3. Lesson Reports Tab ── */}
+          {activeTab === "monthly_reports" && (
+            <ParentMonthlyReportsSection
+              selectedChildId={selectedChildId}
+              childrenList={children}
+              getBackendApiUrl={getBackendApiUrl}
+            />
+          )}
+
           {activeTab === "reports" && (
             <div>
               <div
@@ -4382,12 +4439,7 @@ export default function ParentDashboard() {
               </div>
 
               <div style={{ flex: 1, overflowY: "auto", maxHeight: "540px" }}>
-                {loadingConversations && loadingChatContacts ? (
-                  <div style={{ padding: "2.5rem 1.25rem", textAlign: "center", color: "#64748b" }}>
-                    <RefreshCw size={20} className="spin" style={{ margin: "0 auto 0.5rem", display: "block" }} />
-                    <p style={{ fontSize: "0.8rem", margin: 0 }}>Loading tutors &amp; messages…</p>
-                  </div>
-                ) : (() => {
+                {(() => {
                   const { adminContact, matchedAdminConv, resolvedName } = getResolvedAdminEntry();
 
                   const adminItem = {
@@ -4746,12 +4798,7 @@ export default function ParentDashboard() {
                       background: "#ffffff",
                     }}
                   >
-                    {loadingMessages && messages.length === 0 ? (
-                      <div style={{ textAlign: "center", padding: "3rem", color: "#64748b" }}>
-                        <RefreshCw size={20} className="spin" style={{ margin: "0 auto 0.5rem", display: "block" }} />
-                        <p style={{ fontSize: "0.8rem", margin: 0 }}>Loading messages…</p>
-                      </div>
-                    ) : messages.length === 0 ? (
+                    {messages.length === 0 && !loadingMessages ? (
                       <div style={{ textAlign: "center", padding: "3rem", color: "#64748b" }}>
                         <p style={{ fontSize: "0.84rem", margin: 0 }}>
                           No messages yet. Send a message to start the conversation!
@@ -4803,6 +4850,28 @@ export default function ParentDashboard() {
                                     : "")}
                               </span>
                               {msg.edited_at && <span style={{ fontStyle: "italic" }}>(edited)</span>}
+                              {isOwn && !msg.is_deleted && (
+                                msg.send_status === "sending" ? (
+                                  <span title="Sending..." style={{ display: "inline-flex", alignItems: "center", color: "#94a3b8" }}>
+                                    <Clock size={11} />
+                                  </span>
+                                ) : msg.send_status === "failed" ? (
+                                  <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem", color: "#dc2626", fontWeight: 700 }}>
+                                    <span>Unsent</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRetryMessage(msg)}
+                                      style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#dc2626", borderRadius: "4px", padding: "0.05rem 0.35rem", fontSize: "0.66rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}
+                                    >
+                                      <RotateCcw size={10} /> Retry
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <span title="Sent" style={{ display: "inline-flex", alignItems: "center", color: "#0d9488" }}>
+                                    <Check size={12} />
+                                  </span>
+                                )
+                              )}
                             </div>
 
                             <div
@@ -5035,21 +5104,21 @@ export default function ParentDashboard() {
                       <button
                         type="submit"
                         disabled={
-                          isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile)
+                          !isEditingMessage && !messageBody.trim() && !messageFile
                         }
                         style={{
                           padding: "0.52rem 0.95rem",
                           borderRadius: "8px",
                           border: "none",
                           background:
-                            isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile)
+                            !isEditingMessage && !messageBody.trim() && !messageFile
                               ? "#cbd5e1"
                               : "#0d9488",
                           color: "#ffffff",
                           fontSize: "0.8rem",
                           fontWeight: 700,
                           cursor:
-                            isSendingMessage || (!isEditingMessage && !messageBody.trim() && !messageFile)
+                            !isEditingMessage && !messageBody.trim() && !messageFile
                               ? "not-allowed"
                               : "pointer",
                           display: "inline-flex",
@@ -5058,7 +5127,7 @@ export default function ParentDashboard() {
                         }}
                       >
                         <Send size={13} />
-                        {isSendingMessage ? "Sending..." : isEditingMessage ? "Save" : "Send"}
+                        {isEditingMessage ? "Save" : "Send"}
                       </button>
                     </div>
                   </form>

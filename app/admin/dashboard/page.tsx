@@ -36,6 +36,7 @@ import {
   Filter,
   Check,
   CalendarDays,
+  CalendarClock,
   FileText,
   Key,
   Copy,
@@ -58,6 +59,7 @@ import { API_ENDPOINTS } from "../../constants/endpoints";
 import { clearAuthSession, getRoleDashboardPath, isAdminRole, saveAuthSession } from "../../utils/auth";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import LinkParentModal from "@/components/admin/LinkParentModal";
+import AdminMonthlyReportsSection, { AdminStudentMonthlyReportsTab } from "@/components/admin/AdminMonthlyReportsSection";
 import DataWipeTab from "@/components/admin/DataWipeTab";
 import EditAndVerifyTutorModals from "@/components/admin/EditAndVerifyTutorModals";
 import EnrollTutorModal from "@/components/admin/EnrollTutorModal";
@@ -469,7 +471,7 @@ export type AdminStudentActivitySummary = {
   attendance_rate_percentage?: number | null;
 };
 
-type NavTab = "overview" | "applicants" | "tutors" | "bookings" | "sessions" | "reports" | "changes" | "chat_oversight" | "data_wipe";
+type NavTab = "overview" | "applicants" | "tutors" | "bookings" | "sessions" | "reports" | "monthly_reports" | "changes" | "chat_oversight" | "data_wipe";
 
 type AdminChatConversation = {
   id: number;
@@ -495,6 +497,8 @@ type AdminChatMessage = {
   deleted_at?: string;
   reactions?: any[];
   edited_at?: string;
+  send_status?: "sending" | "sent" | "failed";
+  retry_payload?: { body?: string; file?: File | null };
 };
 
 type AdminChatContact = {
@@ -757,9 +761,10 @@ export default function AdminDashboard() {
   const [studentReports, setStudentReports] = useState<LessonReport[]>([]);
   const [studentReportsLoading, setStudentReportsLoading] = useState(false);
 
-  // Student Dossier Sub-tabs: "overview" | "assignments" | "activity"
-  const [studentModalTab, setStudentModalTab] = useState<"overview" | "assignments" | "activity">("overview");
-  
+  // Student Dossier Sub-tabs: "overview" | "assignments" | "activity" | "monthly_reports"
+  const [studentModalTab, setStudentModalTab] = useState<"overview" | "assignments" | "activity" | "monthly_reports">("overview");
+  const [monthlyReportsSubmittedCount, setMonthlyReportsSubmittedCount] = useState(0);
+
   // Student Assignments state (GET /api/admin/students/{id}/assignments)
   const [studentAssignments, setStudentAssignments] = useState<AdminStudentAssignment[]>([]);
   const [studentAssignmentsSummary, setStudentAssignmentsSummary] = useState<any>(null);
@@ -1143,7 +1148,7 @@ export default function AdminDashboard() {
 
       const json = await res.json();
       showToast(json.message || `✅ Lesson timetable assigned with ${json.generated_sessions_count || "calendar"} session(s) generated.`);
-      
+
       setSlotNotes("");
       setSlotMeetingLink("");
       await fetchStudentTimetable(targetId);
@@ -1266,14 +1271,14 @@ export default function AdminDashboard() {
           .map((s) =>
             s.id === editingSession.id
               ? {
-                  ...s,
-                  status: editSessionStatus,
-                  date: editSessionDate,
-                  start_time: editSessionStartTime,
-                  end_time: editSessionEndTime,
-                  meeting_link: editSessionMeetingLink,
-                  notes: editSessionNotes,
-                }
+                ...s,
+                status: editSessionStatus,
+                date: editSessionDate,
+                start_time: editSessionStartTime,
+                end_time: editSessionEndTime,
+                meeting_link: editSessionMeetingLink,
+                notes: editSessionNotes,
+              }
               : s
           )
           .sort((a, b) => parseSessionDateTime(a.date, a.start_time) - parseSessionDateTime(b.date, b.start_time));
@@ -1563,8 +1568,8 @@ export default function AdminDashboard() {
           subjects: Array.isArray(fallbackData.subjects)
             ? fallbackData.subjects
             : typeof fallbackData.subject === "string"
-            ? fallbackData.subject.split(",").map((s: string) => s.trim())
-            : [],
+              ? fallbackData.subject.split(",").map((s: string) => s.trim())
+              : [],
           levels: Array.isArray(fallbackData.levels) ? fallbackData.levels : [],
           years_of_experience: fallbackData.notes || "",
           bio: fallbackData.notes || "",
@@ -1632,8 +1637,8 @@ export default function AdminDashboard() {
       subjects: Array.isArray(prof.subjects)
         ? prof.subjects.join(", ")
         : typeof (tutor as any).subject === "string"
-        ? (tutor as any).subject
-        : "",
+          ? (tutor as any).subject
+          : "",
       levels: Array.isArray(prof.levels) ? prof.levels.join(", ") : "",
       years_of_experience: prof.years_of_experience || "",
       bio: prof.bio || "",
@@ -1903,8 +1908,8 @@ export default function AdminDashboard() {
         assigned_tutors: Array.isArray(fallbackData.assignedTutors)
           ? fallbackData.assignedTutors
           : Array.isArray(fallbackData.assigned_tutors)
-          ? fallbackData.assigned_tutors
-          : [],
+            ? fallbackData.assigned_tutors
+            : [],
       });
     }
 
@@ -2167,20 +2172,20 @@ export default function AdminDashboard() {
         prev.map((b) =>
           String(b.id) === linkedIdStr || String(b.student_id) === linkedIdStr
             ? {
-                ...b,
-                parent: linkedChild.parent_name || b.parent,
-                guardian_email: linkedChild.guardian_email ?? b.guardian_email,
-                email: linkedChild.guardian_email || linkedChild.email || b.email,
-                student: linkedChild.student_name || b.student,
-                username: linkedChild.username ?? b.username,
-                phone: linkedChild.phone || b.phone,
-                subjects: Array.isArray(linkedChild.subjects) ? linkedChild.subjects : b.subjects,
-                level: linkedChild.level || b.level,
-                status: linkedChild.status || b.status,
-                rawStatus: linkedChild.status || b.rawStatus,
-                is_onboarded: Boolean(linkedChild.is_onboarded || linkedChild.onboarded_at),
-                onboarded_at: linkedChild.onboarded_at ?? b.onboarded_at,
-              }
+              ...b,
+              parent: linkedChild.parent_name || b.parent,
+              guardian_email: linkedChild.guardian_email ?? b.guardian_email,
+              email: linkedChild.guardian_email || linkedChild.email || b.email,
+              student: linkedChild.student_name || b.student,
+              username: linkedChild.username ?? b.username,
+              phone: linkedChild.phone || b.phone,
+              subjects: Array.isArray(linkedChild.subjects) ? linkedChild.subjects : b.subjects,
+              level: linkedChild.level || b.level,
+              status: linkedChild.status || b.status,
+              rawStatus: linkedChild.status || b.rawStatus,
+              is_onboarded: Boolean(linkedChild.is_onboarded || linkedChild.onboarded_at),
+              onboarded_at: linkedChild.onboarded_at ?? b.onboarded_at,
+            }
             : b
         )
       );
@@ -2192,19 +2197,19 @@ export default function AdminDashboard() {
         setSelectedStudent((prev) =>
           prev
             ? {
-                ...prev,
-                parent_name: linkedChild.parent_name || prev.parent_name,
-                guardian_email: linkedChild.guardian_email ?? prev.guardian_email,
-                student_name: linkedChild.student_name || prev.student_name,
-                username: linkedChild.username ?? prev.username,
-                email: linkedChild.guardian_email || linkedChild.email || prev.email,
-                phone: linkedChild.phone || prev.phone,
-                subjects: Array.isArray(linkedChild.subjects) ? linkedChild.subjects : prev.subjects,
-                level: linkedChild.level || prev.level,
-                status: linkedChild.status || prev.status,
-                is_onboarded: Boolean(linkedChild.is_onboarded || linkedChild.onboarded_at),
-                onboarded_at: linkedChild.onboarded_at ?? prev.onboarded_at,
-              }
+              ...prev,
+              parent_name: linkedChild.parent_name || prev.parent_name,
+              guardian_email: linkedChild.guardian_email ?? prev.guardian_email,
+              student_name: linkedChild.student_name || prev.student_name,
+              username: linkedChild.username ?? prev.username,
+              email: linkedChild.guardian_email || linkedChild.email || prev.email,
+              phone: linkedChild.phone || prev.phone,
+              subjects: Array.isArray(linkedChild.subjects) ? linkedChild.subjects : prev.subjects,
+              level: linkedChild.level || prev.level,
+              status: linkedChild.status || prev.status,
+              is_onboarded: Boolean(linkedChild.is_onboarded || linkedChild.onboarded_at),
+              onboarded_at: linkedChild.onboarded_at ?? prev.onboarded_at,
+            }
             : null
         );
       }
@@ -2491,11 +2496,16 @@ export default function AdminDashboard() {
         const msgs = Array.isArray(data?.messages?.data)
           ? data.messages.data
           : Array.isArray(data?.messages)
-          ? data.messages
-          : Array.isArray(data?.data)
-          ? data.data
-          : [];
-        setAdminConvMessages(msgs);
+            ? data.messages
+            : Array.isArray(data?.data)
+              ? data.data
+              : [];
+        setAdminConvMessages((prev) => {
+          const pendingOrFailed = prev.filter(
+            (m) => m.conversation_id === convId && (m.send_status === "sending" || m.send_status === "failed")
+          );
+          return [...msgs, ...pendingOrFailed];
+        });
       }
     } catch (err) {
       console.error("fetchAdminChatConvDetail error:", err);
@@ -2657,38 +2667,12 @@ export default function AdminDashboard() {
     }
   };
 
-  /* ── Admin Direct Message in Active Conversation: POST /api/chat/conversations/{id}/messages ── */
-  const submitAdminMessageReply = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedAdminConv) return;
-    if (!adminReplyText.trim() && !adminReplyAttachment) return;
-
-    const convId = selectedAdminConv.id;
-    const textToSend = adminReplyText.trim();
-    const fileToSend = adminReplyAttachment;
-
-    // Optimistic UI update
-    const tempId = Date.now();
-    const optimisticMsg: AdminChatMessage = {
-      id: tempId,
-      conversation_id: convId,
-      body: textToSend,
-      attachment_name: fileToSend?.name,
-      attachment_url: fileToSend ? URL.createObjectURL(fileToSend) : undefined,
-      created_at: new Date().toISOString(),
-      created_at_human: "Just now",
-      sender: {
-        id: currentUser?.id || 1,
-        name: currentUser?.name || "Administrator",
-        role: "admin",
-      },
-    };
-
-    setAdminConvMessages((prev) => [...prev, optimisticMsg]);
-    setAdminReplyText("");
-    setAdminReplyAttachment(null);
-    setIsSendingAdminReply(true);
-
+  const deliverAdminMessageReply = async (
+    convId: number,
+    tempId: number,
+    textToSend: string,
+    fileToSend: File | null
+  ) => {
     try {
       const baseUrl = getBackendApiUrl();
       const formData = new FormData();
@@ -2708,20 +2692,78 @@ export default function AdminDashboard() {
       });
 
       if (res.ok) {
+        const data = await res.json().catch(() => null);
+        const saved = data?.message || data?.data;
+        setAdminConvMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                ...(saved && typeof saved === "object" ? saved : m),
+                id: saved?.id ?? m.id,
+                send_status: "sent",
+                retry_payload: undefined,
+              }
+              : m
+          )
+        );
         fetchAdminChatConvDetail(convId);
         fetchAdminChatConversations(adminChatsPage);
       } else {
-        const errData = await res.json().catch(() => null);
-        showToast(errData?.message || "Failed to send message.");
-        setAdminConvMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setAdminConvMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+        );
       }
     } catch (err: any) {
       console.error("submitAdminMessageReply error:", err);
-      showToast(err?.message || "Error delivering message.");
-      setAdminConvMessages((prev) => prev.filter((m) => m.id !== tempId));
-    } finally {
-      setIsSendingAdminReply(false);
+      setAdminConvMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+      );
     }
+  };
+
+  /* ── Admin Direct Message in Active Conversation: POST /api/chat/conversations/{id}/messages ── */
+  const submitAdminMessageReply = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAdminConv) return;
+    if (!adminReplyText.trim() && !adminReplyAttachment) return;
+
+    const convId = selectedAdminConv.id;
+    const textToSend = adminReplyText.trim();
+    const fileToSend = adminReplyAttachment;
+
+    const tempId = -Date.now() - Math.floor(Math.random() * 1000);
+    const optimisticMsg: AdminChatMessage = {
+      id: tempId,
+      conversation_id: convId,
+      body: textToSend,
+      attachment_name: fileToSend?.name,
+      attachment_url: fileToSend ? URL.createObjectURL(fileToSend) : undefined,
+      created_at: new Date().toISOString(),
+      created_at_human: "Just now",
+      sender: {
+        id: currentUser?.id || 1,
+        name: currentUser?.name || "Administrator",
+        role: "admin",
+      },
+      send_status: "sending",
+      retry_payload: { body: textToSend, file: fileToSend },
+    };
+
+    setAdminReplyText("");
+    setAdminReplyAttachment(null);
+    setAdminConvMessages((prev) => [...prev, optimisticMsg]);
+    void deliverAdminMessageReply(convId, tempId, textToSend, fileToSend);
+  };
+
+  const retryAdminMessageReply = (msg: AdminChatMessage) => {
+    const convId = msg.conversation_id || selectedAdminConv?.id;
+    if (!convId) return;
+    const textToSend = msg.retry_payload?.body ?? msg.body ?? "";
+    const fileToSend = msg.retry_payload?.file ?? null;
+    setAdminConvMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, send_status: "sending" } : m))
+    );
+    void deliverAdminMessageReply(convId, msg.id, textToSend, fileToSend);
   };
 
   /* ── 2. Review Change Request: PATCH /api/admin/change-requests/{id} ── */
@@ -2922,7 +2964,7 @@ export default function AdminDashboard() {
         const onboardData = await onboardRes.json().catch(() => null);
         showToast(
           onboardData?.message ||
-            `✅ ${app.name} approved and onboarded! Their temporary login details have been sent to their email.`
+          `✅ ${app.name} approved and onboarded! Their temporary login details have been sent to their email.`
         );
       }
 
@@ -3119,7 +3161,7 @@ export default function AdminDashboard() {
 
       showToast(
         data?.message ||
-          `✅ Tutor ${trimmedName} enrolled successfully! Temporary login details have been sent to their email.`
+        `✅ Tutor ${trimmedName} enrolled successfully! Temporary login details have been sent to their email.`
       );
       await fetchTutorsFromApi();
     } catch (err: any) {
@@ -3159,8 +3201,8 @@ export default function AdminDashboard() {
       (studentStatusFilter === "pending_onboarding"
         ? !b.is_onboarded && b.rawStatus !== "cancelled" && b.status !== "cancelled"
         : studentStatusFilter === "onboarded"
-        ? Boolean(b.is_onboarded)
-        : b.rawStatus === studentStatusFilter || b.status === studentStatusFilter);
+          ? Boolean(b.is_onboarded)
+          : b.rawStatus === studentStatusFilter || b.status === studentStatusFilter);
     return matchesSearch && matchesStatus;
   });
 
@@ -3200,15 +3242,16 @@ export default function AdminDashboard() {
 
   /* ── Dashboard ── */
   const navItems: { tab: NavTab; icon: React.ReactNode; label: string; badge?: number }[] = [
-    { tab: "overview",    icon: <LayoutDashboard size={18} />, label: "Overview" },
-    { tab: "applicants",  icon: <UserPlus size={18} />,        label: "Applicants",  badge: (tutorStats.pending || applicants.length) || undefined },
-    { tab: "tutors",      icon: <GraduationCap size={18} />,   label: "Tutors",      badge: (tutorStats.approved || tutors.length) || undefined },
-    { tab: "bookings",    icon: <Users size={18} />,           label: "Students",    badge: (studentStats.pending_match || newInquiries) || undefined },
-    { tab: "sessions",    icon: <Calendar size={18} />,        label: "Timetables & Sessions" },
-    { tab: "reports",     icon: <FileText size={18} />,        label: "Lesson Reports", badge: reportsTotal || undefined },
-    { tab: "changes",        icon: <RotateCcw size={18} />,       label: "Change Requests", badge: changeRequestsCounts.pending || undefined },
-    { tab: "chat_oversight", icon: <MessageSquare size={18} />,   label: "Chat Oversight" },
-    { tab: "data_wipe",      icon: <Trash2 size={18} />,          label: "Data Management" },
+    { tab: "overview", icon: <LayoutDashboard size={18} />, label: "Overview" },
+    { tab: "applicants", icon: <UserPlus size={18} />, label: "Applicants", badge: (tutorStats.pending || applicants.length) || undefined },
+    { tab: "tutors", icon: <GraduationCap size={18} />, label: "Tutors", badge: (tutorStats.approved || tutors.length) || undefined },
+    { tab: "bookings", icon: <Users size={18} />, label: "Students", badge: (studentStats.pending_match || newInquiries) || undefined },
+    { tab: "sessions", icon: <Calendar size={18} />, label: "Timetables & Sessions" },
+    { tab: "reports", icon: <FileText size={18} />, label: "Lesson Reports", badge: reportsTotal || undefined },
+    { tab: "monthly_reports", icon: <CalendarClock size={18} />, label: "Monthly Reports", badge: monthlyReportsSubmittedCount || undefined },
+    { tab: "changes", icon: <RotateCcw size={18} />, label: "Change Requests", badge: changeRequestsCounts.pending || undefined },
+    { tab: "chat_oversight", icon: <MessageSquare size={18} />, label: "Chat Oversight" },
+    { tab: "data_wipe", icon: <Trash2 size={18} />, label: "Data Management" },
   ];
 
   return (
@@ -3378,6 +3421,7 @@ export default function AdminDashboard() {
                 {activeTab === "bookings" && "Student Registrations"}
                 {activeTab === "sessions" && "Student Timetables & Sessions"}
                 {activeTab === "reports" && "Lesson & Progress Reports"}
+                {activeTab === "monthly_reports" && "Monthly Progress Reports"}
                 {activeTab === "changes" && "Session Change Requests"}
                 {activeTab === "chat_oversight" && "Chat Oversight"}
                 {activeTab === "data_wipe" && "Operational Data Wipe"}
@@ -3508,943 +3552,943 @@ export default function AdminDashboard() {
             </div>
           ) : (
             <>
-          {/* ── OVERVIEW ─────────────────────────────────── */}
-          {activeTab === "overview" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
-              {/* Stats */}
-              <div className="admin-stats-grid">
-                {[
-                  { icon: <GraduationCap size={18} color="#20b2a4" />, label: "Active Tutors", value: tutorStats.approved ?? tutors.length, bg: "#f0fdf9", border: "#99f6e4" },
-                  { icon: <UserPlus size={18} color="#d97706" />, label: "Pending Applicants", value: tutorStats.pending ?? applicants.length, bg: "#fffbeb", border: "#fde68a" },
-                  { icon: <Globe size={18} color="#2563eb" />, label: "Public Verified Tutors", value: tutorStats.public_verified ?? 0, bg: "#eff6ff", border: "#bfdbfe" },
-                  { icon: <Calendar size={18} color="#3b82f6" />, label: "Student Registrations", value: studentStats.total ?? bookings.length, bg: "#eff6ff", border: "#bfdbfe" },
-                  { icon: <AlertCircle size={18} color="#ef4444" />, label: "Pending Matches", value: studentStats.pending_match ?? newInquiries, bg: "#fffbeb", border: "#fde68a" },
-                  { icon: <TrendingUp size={18} color="#10b981" />, label: "Matched Students", value: studentStats.matched ?? 0, bg: "#ecfdf5", border: "#a7f3d0" },
-                ].map(({ icon, label, value, bg, border }) => (
-                  <div key={label} className="dash-card" style={{ padding: "0.75rem 0.85rem", display: "flex", alignItems: "center", gap: "0.65rem", border: `1.5px solid ${border}`, background: bg, minWidth: 0, borderRadius: "10px" }}>
-                    <div style={{ width: "2.35rem", height: "2.35rem", borderRadius: "8px", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: "0 1px 4px rgba(0,0,0,0.06)" }}>{icon}</div>
-                    <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
-                      <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#0f172a", lineHeight: 1 }}>
-                        {(isLoadingTutors || isLoadingStudents) ? (
-                          <span style={{ display: "inline-block", width: "14px", height: "14px", border: "2px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite" }} />
-                        ) : (
-                          value
-                        )}
-                      </div>
-                      <div style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 600, marginTop: "0.2rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={label}>
-                        {label}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Quick actions */}
-              <div className="dash-card" style={{ padding: "1.25rem 1.5rem" }}>
-                <h3 style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a", marginBottom: "0.85rem" }}>Quick Actions</h3>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.65rem" }}>
-                  <button onClick={() => setActiveTab("applicants")} style={{ padding: "0.55rem 1rem", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", border: "none", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                    <UserPlus size={14} /> Review Applicants {applicants.length > 0 && `(${applicants.length})`}
-                  </button>
-                  <button onClick={() => setActiveTab("bookings")} style={{ padding: "0.55rem 1rem", background: "#fff", color: "#0f172a", border: "1.5px solid #e2e8f0", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                    <Calendar size={14} /> Enrollment
-                  </button>
-                  <button onClick={() => setActiveTab("tutors")} style={{ padding: "0.55rem 1rem", background: "#fff", color: "#0f172a", border: "1.5px solid #e2e8f0", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                    <GraduationCap size={14} /> Manage Tutors
-                  </button>
-                  {tutorStats.pending_photo_verification !== undefined && tutorStats.pending_photo_verification > 0 && (
-                    <button onClick={() => setActiveTab("tutors")} style={{ padding: "0.55rem 1rem", background: "#fef3c7", color: "#b45309", border: "1.5px solid #fde68a", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                      📸 Photos Pending ({tutorStats.pending_photo_verification})
-                    </button>
-                  )}
-                  <Link href="/" style={{ padding: "0.55rem 1rem", background: "#fff", color: "#20b2a4", border: "1.5px solid #20b2a4", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", display: "flex", alignItems: "center", gap: "0.4rem", textDecoration: "none" }}>
-                    <Globe size={14} /> View Public Site
-                  </Link>
-                </div>
-              </div>
-
-              {/* Recent bookings preview */}
-              <div className="dash-card" style={{ padding: "1.25rem 1.5rem" }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1rem" }}>
-                  <h3 style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a" }}>Recent Student Registrations</h3>
-                  <button onClick={() => setActiveTab("bookings")} style={{ background: "none", border: "none", color: "#20b2a4", fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.2rem" }}>
-                    View all <ChevronRight size={14} />
-                  </button>
-                </div>
-                {isLoadingStudents ? (
-                  <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#64748b" }}>
-                    <div style={{ width: "24px", height: "24px", border: "2.5px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.6rem" }} />
-                    <span style={{ fontSize: "0.82rem" }}>Loading student registrations…</span>
-                  </div>
-                ) : bookings.length === 0 ? (
-                  <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#94a3b8", fontSize: "0.85rem" }}>
-                    No student registrations found yet.
-                  </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-                    {bookings.slice(0, 4).map((b) => {
-                      const isOnboarded = Boolean(b.is_onboarded || b.onboarded_at);
-                      const isCancelled = b.rawStatus === "cancelled" || b.status === "cancelled";
-                      return (
-                        <div
-                          key={b.id}
-                          className="table-row"
-                          onClick={() => openStudentDetail(b.id, b)}
-                          style={{ display: "flex", alignItems: "center", gap: "0.85rem", padding: "0.6rem 0.75rem", borderRadius: "8px", border: "1px solid #f1f5f9", cursor: "pointer" }}
-                        >
-                          <div style={{ width: "34px", height: "34px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "0.88rem", flexShrink: 0 }}>
-                            {b.parent.charAt(0)}
-                          </div>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 700, fontSize: "0.83rem", color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{b.parent}</div>
-                            <div style={{ fontSize: "0.73rem", color: "#64748b" }}>{b.student} · {b.subject}</div>
-                          </div>
-                          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.15rem", flexShrink: 0 }}>
-                            {!isOnboarded && !isCancelled ? (
-                              <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", background: "#eef2ff", color: "#4338ca" }}>
-                                Pending Onboarding
-                              </span>
+              {/* ── OVERVIEW ─────────────────────────────────── */}
+              {activeTab === "overview" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+                  {/* Stats */}
+                  <div className="admin-stats-grid">
+                    {[
+                      { icon: <GraduationCap size={18} color="#20b2a4" />, label: "Active Tutors", value: tutorStats.approved ?? tutors.length, bg: "#f0fdf9", border: "#99f6e4" },
+                      { icon: <UserPlus size={18} color="#d97706" />, label: "Pending Applicants", value: tutorStats.pending ?? applicants.length, bg: "#fffbeb", border: "#fde68a" },
+                      { icon: <Globe size={18} color="#2563eb" />, label: "Public Verified Tutors", value: tutorStats.public_verified ?? 0, bg: "#eff6ff", border: "#bfdbfe" },
+                      { icon: <Calendar size={18} color="#3b82f6" />, label: "Student Registrations", value: studentStats.total ?? bookings.length, bg: "#eff6ff", border: "#bfdbfe" },
+                      { icon: <AlertCircle size={18} color="#ef4444" />, label: "Pending Matches", value: studentStats.pending_match ?? newInquiries, bg: "#fffbeb", border: "#fde68a" },
+                      { icon: <TrendingUp size={18} color="#10b981" />, label: "Matched Students", value: studentStats.matched ?? 0, bg: "#ecfdf5", border: "#a7f3d0" },
+                    ].map(({ icon, label, value, bg, border }) => (
+                      <div key={label} className="dash-card" style={{ padding: "0.75rem 0.85rem", display: "flex", alignItems: "center", gap: "0.65rem", border: `1.5px solid ${border}`, background: bg, minWidth: 0, borderRadius: "10px" }}>
+                        <div style={{ width: "2.35rem", height: "2.35rem", borderRadius: "8px", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, boxShadow: "0 1px 4px rgba(0,0,0,0.06)" }}>{icon}</div>
+                        <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
+                          <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#0f172a", lineHeight: 1 }}>
+                            {(isLoadingTutors || isLoadingStudents) ? (
+                              <span style={{ display: "inline-block", width: "14px", height: "14px", border: "2px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite" }} />
                             ) : (
-                              <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", ...(statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569" }) }}>
-                                {(statusStyle[b.status]?.label) || b.status}
-                              </span>
+                              value
                             )}
-                            <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>{b.date}</span>
+                          </div>
+                          <div style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 600, marginTop: "0.2rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={label}>
+                            {label}
                           </div>
                         </div>
-                      );
-                    })}
+                      </div>
+                    ))}
                   </div>
-                )}
-              </div>
-            </div>
-          )}
 
-          {/* ── APPLICANTS ───────────────────────────────── */}
-          {activeTab === "applicants" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
-                <div className="search-box" style={{ flex: 1, maxWidth: "340px" }}>
-                  <Search size={15} color="#94a3b8" />
-                  <input value={searchApplicants} onChange={(e) => setSearchApplicants(e.target.value)} placeholder="Search applicants…" />
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                  <span style={{ fontSize: "0.78rem", color: "#64748b", fontWeight: 600 }}>
-                    {isLoadingTutors ? "Loading..." : `${filteredApplicants.length} pending`}
-                  </span>
-                  <button
-                    onClick={fetchTutorsFromApi}
-                    disabled={isLoadingTutors}
-                    title="Reload live tutor applications from API"
-                    style={{
-                      background: "#f1f5f9",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "6px",
-                      padding: "0.35rem 0.65rem",
-                      fontSize: "0.75rem",
-                      fontWeight: 600,
-                      color: "#475569",
-                      cursor: isLoadingTutors ? "not-allowed" : "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.35rem",
-                    }}
-                  >
-                    <RefreshCw size={12} style={{ animation: isLoadingTutors ? "spin 0.8s linear infinite" : "none" }} />
-                    <span>Refresh</span>
-                  </button>
-                </div>
-              </div>
-
-              {isLoadingTutors ? (
-                <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
-                  <div style={{ width: "32px", height: "32px", border: "3px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.75rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>Loading tutor applications…</p>
-                  <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Fetching pending applications from server</p>
-                </div>
-              ) : filteredApplicants.length === 0 ? (
-                <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
-                  <CheckCircle2 size={40} color="#20b2a4" style={{ marginBottom: "0.75rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>All clear!</p>
-                  <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
-                    {searchApplicants ? "No applicants match your search." : "No pending applicants right now."}
-                  </p>
-                </div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(330px,1fr))", gap: "1rem" }}>
-                  {filteredApplicants.map((app) => (
-                    <div key={app.id} className="dash-card" style={{ padding: "1.2rem", border: "1.5px solid #e2e8f0", cursor: "pointer", transition: "all 0.15s" }}
-                      onClick={() => openTutorDetail(app.id, app)}
-                      title="Click card to view full tutor profile dossier"
-                    >
-                      {/* Header */}
-                      <div style={{ display: "flex", alignItems: "flex-start", gap: "0.8rem", marginBottom: "0.8rem" }}>
-                        <div style={{ width: "44px", height: "44px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "1.1rem", flexShrink: 0, overflow: "hidden" }}>
-                          {app.profile_photo_url ? (
-                            <img src={app.profile_photo_url} alt={app.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                          ) : (
-                            app.name.charAt(0)
-                          )}
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 800, fontSize: "0.93rem", color: "#0f172a" }}>{app.name}</div>
-                          <div style={{ fontSize: "0.76rem", color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{app.degree}</div>
-                          <div style={{ fontSize: "0.7rem", color: "#94a3b8", marginTop: "0.1rem" }}>Applied: {app.appliedAt}</div>
-                        </div>
-                        <span style={{ background: "#fef3c7", color: "#b45309", fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "10px", flexShrink: 0 }}>Pending</span>
-                      </div>
-
-                      {/* Tags */}
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem", marginBottom: "0.65rem" }}>
-                        {app.subjects.map((s) => (
-                          <span key={s} style={{ fontSize: "0.7rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.12rem 0.45rem", borderRadius: "20px", fontWeight: 600 }}>{s}</span>
-                        ))}
-                        {app.levels.map((l) => (
-                          <span key={l} style={{ fontSize: "0.7rem", background: "#f8fafc", color: "#475569", border: "1px solid #e2e8f0", padding: "0.12rem 0.45rem", borderRadius: "20px", fontWeight: 600 }}>{l}</span>
-                        ))}
-                      </div>
-
-                      {/* Contact Info Preview */}
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.4rem", fontSize: "0.76rem", color: "#64748b", marginBottom: "0.8rem" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
-                          <Mail size={12} /> {app.email}
-                        </div>
-                        <span style={{ color: "#20b2a4", fontWeight: 700, fontSize: "0.72rem", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                          <Eye size={12} /> View Profile ›
-                        </span>
-                      </div>
-
-                      {/* Actions */}
-                      <div style={{ display: "flex", gap: "0.45rem" }}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            approveApplicant(app.id);
-                          }}
-                          disabled={processingApplicantIds.has(app.id)}
-                          className="action-btn"
-                          style={{
-                            background: processingApplicantIds.has(app.id) ? "#e2e8f0" : "#d1fae5",
-                            color: processingApplicantIds.has(app.id) ? "#64748b" : "#065f46",
-                            flex: 1,
-                            justifyContent: "center",
-                            cursor: processingApplicantIds.has(app.id) ? "not-allowed" : "pointer",
-                            pointerEvents: processingApplicantIds.has(app.id) ? "none" : "auto",
-                            opacity: processingApplicantIds.has(app.id) ? 0.7 : 1,
-                          }}
-                        >
-                          {processingApplicantIds.has(app.id) ? (
-                            <>
-                              <RefreshCw size={12} className="spin" /> Onboarding…
-                            </>
-                          ) : (
-                            <>
-                              <CheckCircle2 size={13} /> Approve &amp; Onboard
-                            </>
-                          )}
+                  {/* Quick actions */}
+                  <div className="dash-card" style={{ padding: "1.25rem 1.5rem" }}>
+                    <h3 style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a", marginBottom: "0.85rem" }}>Quick Actions</h3>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.65rem" }}>
+                      <button onClick={() => setActiveTab("applicants")} style={{ padding: "0.55rem 1rem", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", border: "none", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                        <UserPlus size={14} /> Review Applicants {applicants.length > 0 && `(${applicants.length})`}
+                      </button>
+                      <button onClick={() => setActiveTab("bookings")} style={{ padding: "0.55rem 1rem", background: "#fff", color: "#0f172a", border: "1.5px solid #e2e8f0", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                        <Calendar size={14} /> Enrollment
+                      </button>
+                      <button onClick={() => setActiveTab("tutors")} style={{ padding: "0.55rem 1rem", background: "#fff", color: "#0f172a", border: "1.5px solid #e2e8f0", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                        <GraduationCap size={14} /> Manage Tutors
+                      </button>
+                      {tutorStats.pending_photo_verification !== undefined && tutorStats.pending_photo_verification > 0 && (
+                        <button onClick={() => setActiveTab("tutors")} style={{ padding: "0.55rem 1rem", background: "#fef3c7", color: "#b45309", border: "1.5px solid #fde68a", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                          📸 Photos Pending ({tutorStats.pending_photo_verification})
                         </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            declineApplicant(app.id);
-                          }}
-                          disabled={processingApplicantIds.has(app.id)}
-                          className="action-btn"
-                          style={{
-                            background: "#fee2e2",
-                            color: "#991b1b",
-                            cursor: processingApplicantIds.has(app.id) ? "not-allowed" : "pointer",
-                            pointerEvents: processingApplicantIds.has(app.id) ? "none" : "auto",
-                            opacity: processingApplicantIds.has(app.id) ? 0.6 : 1,
-                          }}
-                        >
-                          <XCircle size={13} /> Decline
-                        </button>
-                      </div>
+                      )}
+                      <Link href="/" style={{ padding: "0.55rem 1rem", background: "#fff", color: "#20b2a4", border: "1.5px solid #20b2a4", borderRadius: "8px", fontWeight: 700, fontSize: "0.83rem", display: "flex", alignItems: "center", gap: "0.4rem", textDecoration: "none" }}>
+                        <Globe size={14} /> View Public Site
+                      </Link>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                  </div>
 
-          {/* ── TUTORS ───────────────────────────────────── */}
-          {activeTab === "tutors" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
-                <div className="search-box" style={{ flex: 1, maxWidth: "340px" }}>
-                  <Search size={15} color="#94a3b8" />
-                  <input value={searchTutors} onChange={(e) => setSearchTutors(e.target.value)} placeholder="Search tutors…" />
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
-                  <span style={{ fontSize: "0.78rem", color: "#64748b", fontWeight: 600 }}>{filteredTutors.length} enrolled</span>
-                  {tutorStats.pending_photo_verification !== undefined && tutorStats.pending_photo_verification > 0 && (
-                    <span style={{ fontSize: "0.74rem", background: "#fef3c7", color: "#b45309", border: "1px solid #fde68a", padding: "0.2rem 0.6rem", borderRadius: "20px", fontWeight: 700 }}>
-                      📸 {tutorStats.pending_photo_verification} photo pending verification
-                    </span>
-                  )}
-                  {tutorStats.public_verified !== undefined && tutorStats.public_verified > 0 && (
-                    <span style={{ fontSize: "0.74rem", background: "#f0fdf4", color: "#166534", border: "1px solid #bbf7d0", padding: "0.2rem 0.6rem", borderRadius: "20px", fontWeight: 700 }}>
-                      🌐 {tutorStats.public_verified} public verified
-                    </span>
-                  )}
-                  <button
-                    onClick={fetchTutorsFromApi}
-                    disabled={isLoadingTutors}
-                    title="Reload live tutors from API"
-                    style={{
-                      background: "#f1f5f9",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "6px",
-                      padding: "0.45rem 0.65rem",
-                      fontSize: "0.75rem",
-                      fontWeight: 600,
-                      color: "#475569",
-                      cursor: isLoadingTutors ? "not-allowed" : "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.35rem",
-                    }}
-                  >
-                    <RefreshCw size={12} style={{ animation: isLoadingTutors ? "spin 0.8s linear infinite" : "none" }} />
-                    <span>Refresh</span>
-                  </button>
-                  <button
-                    onClick={() => setIsAddTutorOpen(true)}
-                    style={{
-                      background: "linear-gradient(135deg,#20b2a4,#0d9488)",
-                      color: "#fff",
-                      border: "none",
-                      borderRadius: "8px",
-                      padding: "0.45rem 0.9rem",
-                      fontSize: "0.82rem",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.35rem",
-                      boxShadow: "0 2px 6px rgba(32,178,164,0.25)",
-                    }}
-                  >
-                    <UserPlus size={15} />
-                    <span>Enroll Tutor</span>
-                  </button>
-                </div>
-              </div>
-
-              {isLoadingTutors ? (
-                <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
-                  <div style={{ width: "32px", height: "32px", border: "3px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.75rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>Loading enrolled tutors…</p>
-                  <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Fetching active tutor roster from server</p>
-                </div>
-              ) : filteredTutors.length === 0 ? (
-                <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
-                  <GraduationCap size={40} color="#94a3b8" style={{ marginBottom: "0.75rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>No enrolled tutors yet</p>
-                  <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
-                    {searchTutors ? "No tutors match your search criteria." : "Approve pending applicants or click 'Add New Tutor' above."}
-                  </p>
-                </div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(270px,1fr))", gap: "1rem" }}>
-                  {filteredTutors.map((t) => {
-                    const attachedStudents = getAttachedStudentsForTutor(t.id, t.name, t);
-                    const studentCount = attachedStudents.length;
-                    const tutorPhoto = t.profile_photo_url || (t.img && !t.img.includes("tutor-1.jpg") ? t.img : null);
-                    return (
-                      <div key={t.id} className="dash-card" style={{ padding: "1.2rem", border: "1.5px solid #e2e8f0", cursor: "pointer", transition: "all 0.15s" }}
-                        onClick={() => openTutorDetail(t.id, t)}
-                        title="Click card to view full tutor profile dossier"
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.8rem", marginBottom: "0.85rem" }}>
-                          {tutorPhoto ? (
-                            <div style={{ width: "48px", height: "48px", borderRadius: "50%", overflow: "hidden", border: "2px solid #20b2a4", flexShrink: 0, background: "#f0fdf9" }}>
-                              <img src={tutorPhoto} alt={t.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                            </div>
-                          ) : (
-                            <div style={{
-                              width: "48px",
-                              height: "48px",
-                              borderRadius: "50%",
-                              background: "linear-gradient(135deg,#20b2a4,#0d9488)",
-                              color: "#fff",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              fontWeight: 800,
-                              fontSize: "1rem",
-                              flexShrink: 0,
-                              border: "2px solid #99f6e4",
-                              boxShadow: "0 2px 6px rgba(13,148,136,0.2)",
-                            }}>
-                              {t.name ? t.name.split(" ").filter(Boolean).map((n) => n[0]).slice(0, 2).join("").toUpperCase() : "T"}
-                            </div>
-                          )}
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 800, fontSize: "0.88rem", color: "#0f172a", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</div>
-                            <div style={{ fontSize: "0.73rem", color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.school}</div>
-                          </div>
-                          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.25rem", flexShrink: 0 }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
-                              {t.is_photo_verified && (
-                                <span title="Profile photo verified" style={{ background: "#dbeafe", color: "#1e40af", fontSize: "0.62rem", fontWeight: 700, padding: "0.1rem 0.35rem", borderRadius: "6px" }}>
-                                  ✓ Photo
-                                </span>
-                              )}
-                              {t.is_public && (
-                                <span title="Visible on public website" style={{ background: "#dcfce7", color: "#166534", fontSize: "0.62rem", fontWeight: 700, padding: "0.1rem 0.35rem", borderRadius: "6px" }}>
-                                  Public
-                                </span>
-                              )}
-                              <span style={{ background: "#d1fae5", color: "#065f46", fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "10px" }}>Active</span>
-                            </div>
-                            <span style={{
-                              background: studentCount > 0 ? "#ecfdf5" : "#f1f5f9",
-                              color: studentCount > 0 ? "#065f46" : "#64748b",
-                              border: `1px solid ${studentCount > 0 ? "#a7f3d0" : "#e2e8f0"}`,
-                              fontSize: "0.65rem",
-                              fontWeight: 700,
-                              padding: "0.1rem 0.45rem",
-                              borderRadius: "8px",
-                              whiteSpace: "nowrap",
-                            }}>
-                              Student {studentCount} active
-                            </span>
-                          </div>
-                        </div>
-
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.75rem" }}>
-                          {t.subject.split(",").map((s) => (
-                            <span key={s} style={{ fontSize: "0.7rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.12rem 0.45rem", borderRadius: "20px", fontWeight: 600 }}>{s.trim()}</span>
-                          ))}
-                        </div>
-
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem", marginBottom: "0.75rem" }}>
-                          {[
-                            { l: "Students", v: `Student ${studentCount} active` },
-                            { l: "Tutor ID", v: `#${t.id}` },
-                          ].map(({ l, v }) => (
-                            <div key={l} style={{ background: "#f8fafc", borderRadius: "6px", padding: "0.32rem 0.55rem" }}>
-                              <div style={{ fontSize: "0.62rem", color: "#94a3b8", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" }}>{l}</div>
-                              <div style={{ fontSize: "0.76rem", color: l === "Students" && studentCount > 0 ? "#0d9488" : "#0f172a", fontWeight: 700 }}>{v}</div>
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Attached Student(s) Preview */}
-                        <div style={{ background: attachedStudents.length > 0 ? "#f0fdf9" : "#f8fafc", border: `1px solid ${attachedStudents.length > 0 ? "#99f6e4" : "#e2e8f0"}`, borderRadius: "8px", padding: "0.45rem 0.65rem", marginBottom: "0.75rem" }}>
-                          <div style={{ fontSize: "0.64rem", fontWeight: 800, color: attachedStudents.length > 0 ? "#0d9488" : "#64748b", textTransform: "uppercase", letterSpacing: "0.03em", marginBottom: "0.25rem", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
-                              <Users size={11} /> Attached Student{attachedStudents.length === 1 ? "" : "s"}
-                            </span>
-                            <span style={{ fontWeight: 700, color: attachedStudents.length > 0 ? "#065f46" : "#94a3b8" }}>
-                              Student {studentCount} active
-                            </span>
-                          </div>
-                          {attachedStudents.length > 0 ? (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
-                              {attachedStudents.map((st) => (
-                                <span key={st.id} style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0f172a", background: "#fff", border: "1px solid #99f6e4", borderRadius: "10px", padding: "0.12rem 0.45rem", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                                  <span>👤</span> {st.name}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontStyle: "italic" }}>
-                              No students attached yet
-                            </div>
-                          )}
-                        </div>
-
-                        <div style={{ display: "flex", gap: "0.45rem" }}>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); openTutorDetail(t.id, t); }}
-                            className="action-btn"
-                            style={{ background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", flex: 1, justifyContent: "center" }}
-                          >
-                            <Eye size={13} /> View
-                          </button>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); openEditTutorModal(t as any); }}
-                            className="action-btn"
-                            style={{ background: "#f8fafc", color: "#334155", border: "1px solid #cbd5e1", padding: "0.35rem 0.6rem" }}
-                            title="Edit tutor details"
-                          >
-                            <Edit3 size={13} /> Edit
-                          </button>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); openTutorPayoutModal(t); }}
-                            className="action-btn"
-                            style={{ background: "#ecfdf5", color: "#047857", border: "1px solid #a7f3d0", padding: "0.35rem 0.65rem" }}
-                            title="Set hourly rate & view payouts"
-                          >
-                            <DollarSign size={13} /> Rate &amp; Payouts
-                          </button>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); removeTutor(t.id); }}
-                            className="action-btn"
-                            style={{ background: "#fee2e2", color: "#991b1b" }}
-                            title="Remove from roster"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
+                  {/* Recent bookings preview */}
+                  <div className="dash-card" style={{ padding: "1.25rem 1.5rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1rem" }}>
+                      <h3 style={{ fontSize: "0.88rem", fontWeight: 700, color: "#0f172a" }}>Recent Student Registrations</h3>
+                      <button onClick={() => setActiveTab("bookings")} style={{ background: "none", border: "none", color: "#20b2a4", fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.2rem" }}>
+                        View all <ChevronRight size={14} />
+                      </button>
+                    </div>
+                    {isLoadingStudents ? (
+                      <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#64748b" }}>
+                        <div style={{ width: "24px", height: "24px", border: "2.5px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.6rem" }} />
+                        <span style={{ fontSize: "0.82rem" }}>Loading student registrations…</span>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ── BOOKINGS / STUDENT REGISTRATIONS ───────────── */}
-          {activeTab === "bookings" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
-                <div className="search-box" style={{ flex: 1, maxWidth: "340px" }}>
-                  <Search size={15} color="#94a3b8" />
-                  <input value={searchBookings} onChange={(e) => setSearchBookings(e.target.value)} placeholder="Search students / registrations\u2026" />
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-                  {[
-                    { id: "all", label: `All (${bookings.length})` },
-                    { id: "pending_onboarding", label: `Pending Onboarding (${studentStats.pending_onboarding ?? bookings.filter((b) => !b.is_onboarded && b.rawStatus !== "cancelled").length})` },
-                    { id: "onboarded", label: `Onboarded (${studentStats.onboarded ?? bookings.filter((b) => b.is_onboarded).length})` },
-                    { id: "pending_match", label: `Pending Match (${studentStats.pending_match || 0})` },
-                    { id: "matched", label: `Matched (${studentStats.matched || 0})` },
-                    { id: "cancelled", label: `Cancelled (${studentStats.cancelled || 0})` },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      onClick={() => setStudentStatusFilter(tab.id)}
-                      style={{
-                        padding: "0.3rem 0.65rem",
-                        borderRadius: "20px",
-                        fontSize: "0.74rem",
-                        fontWeight: 700,
-                        border: "1px solid",
-                        cursor: "pointer",
-                        borderColor: studentStatusFilter === tab.id ? "#20b2a4" : "#e2e8f0",
-                        background: studentStatusFilter === tab.id ? "#f0fdf9" : "#fff",
-                        color: studentStatusFilter === tab.id ? "#0d9488" : "#64748b",
-                      }}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                  <button
-                    onClick={() => openLinkParentModal()}
-                    style={{
-                      background: "#eff6ff",
-                      border: "1px solid #bfdbfe",
-                      borderRadius: "8px",
-                      padding: "0.35rem 0.7rem",
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.35rem",
-                      fontSize: "0.75rem",
-                      color: "#1d4ed8",
-                      fontWeight: 700,
-                    }}
-                    title="Connect an existing student record to an existing parent account"
-                  >
-                    <Link2 size={13} /> Link Existing Parent
-                  </button>
-                  <button
-                    onClick={() => fetchStudentsFromApi()}
-                    style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.35rem 0.65rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.3rem", fontSize: "0.75rem", color: "#64748b", fontWeight: 600 }}
-                  >
-                    <RefreshCw size={13} className={isLoadingStudents ? "spin" : ""} /> Refresh
-                  </button>
-                </div>
-              </div>
-
-              {/* Desktop table */}
-              {isLoadingStudents ? (
-                <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
-                  <div style={{ width: "32px", height: "32px", border: "3px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.75rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>Loading student registrations…</p>
-                  <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Fetching student inquiries and assigned tutors</p>
-                </div>
-              ) : filteredBookings.length === 0 ? (
-                <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
-                  <Calendar size={40} color="#94a3b8" style={{ marginBottom: "0.75rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>No registrations found</p>
-                  <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
-                    {searchBookings || studentStatusFilter !== "all"
-                      ? "No student registrations match your filter criteria."
-                      : "No students registered yet."}
-                  </p>
-                </div>
-              ) : (
-                <div className="dash-card" style={{ overflow: "hidden" }}>
-                  <div style={{ overflowX: "auto" }}>
-                    <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "750px" }}>
-                      <thead>
-                        <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
-                          {["ID", "Student / Parent", "Subject & Level", "Contact", "Matching Status", "Date", "Action"].map((h) => (
-                            <th key={h} style={{ padding: "0.7rem 1rem", fontSize: "0.7rem", fontWeight: 700, color: "#64748b", textAlign: "left", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap" }}>{h}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredBookings.map((b, i) => {
+                    ) : bookings.length === 0 ? (
+                      <div style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#94a3b8", fontSize: "0.85rem" }}>
+                        No student registrations found yet.
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+                        {bookings.slice(0, 4).map((b) => {
                           const isOnboarded = Boolean(b.is_onboarded || b.onboarded_at);
                           const isCancelled = b.rawStatus === "cancelled" || b.status === "cancelled";
-                          const currentBadge = statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569", label: b.status };
                           return (
-                            <tr
+                            <div
                               key={b.id}
                               className="table-row"
                               onClick={() => openStudentDetail(b.id, b)}
-                              style={{ borderBottom: i < filteredBookings.length - 1 ? "1px solid #f1f5f9" : "none", cursor: "pointer" }}
+                              style={{ display: "flex", alignItems: "center", gap: "0.85rem", padding: "0.6rem 0.75rem", borderRadius: "8px", border: "1px solid #f1f5f9", cursor: "pointer" }}
                             >
-                              <td style={{ padding: "0.85rem 1rem", fontSize: "0.72rem", fontWeight: 700, color: "#64748b", fontFamily: "monospace" }}>#{b.id}</td>
-                              <td style={{ padding: "0.85rem 1rem" }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-                                  <span style={{ fontWeight: 700, fontSize: "0.84rem", color: "#0f172a" }}>{b.student}</span>
-                                  {b.username && (
-                                    <span style={{ fontSize: "0.68rem", fontWeight: 700, fontFamily: "monospace", color: "#0284c7", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "9999px", padding: "0.08rem 0.45rem" }}>
-                                      @{b.username}
-                                    </span>
-                                  )}
-                                </div>
-                                <div style={{ fontSize: "0.73rem", color: "#64748b" }}>Parent: {b.parent}</div>
-                              </td>
-                              <td style={{ padding: "0.85rem 1rem" }}>
-                                <div style={{ fontWeight: 600, fontSize: "0.8rem", color: "#0f172a" }}>{b.subject}</div>
-                                <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>{b.level}</div>
-                              </td>
-                              <td style={{ padding: "0.85rem 1rem" }}>
-                                <div style={{ fontSize: "0.78rem", color: "#0f172a", fontWeight: 500 }}>{b.guardian_email || b.email || "—"}</div>
-                                <div style={{ fontSize: "0.72rem", color: "#64748b" }}>{b.phone}</div>
-                              </td>
-                              <td style={{ padding: "0.85rem 1rem" }}>
+                              <div style={{ width: "34px", height: "34px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "0.88rem", flexShrink: 0 }}>
+                                {b.parent.charAt(0)}
+                              </div>
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: "0.83rem", color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{b.parent}</div>
+                                <div style={{ fontSize: "0.73rem", color: "#64748b" }}>{b.student} · {b.subject}</div>
+                              </div>
+                              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.15rem", flexShrink: 0 }}>
                                 {!isOnboarded && !isCancelled ? (
-                                  <span
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: "0.3rem",
-                                      fontSize: "0.72rem",
-                                      fontWeight: 700,
-                                      padding: "0.25rem 0.65rem",
-                                      borderRadius: "20px",
-                                      background: "#eef2ff",
-                                      color: "#4338ca",
-                                      border: "1px solid #c7d2fe",
-                                      whiteSpace: "nowrap",
-                                    }}
-                                  >
+                                  <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", background: "#eef2ff", color: "#4338ca" }}>
                                     Pending Onboarding
                                   </span>
                                 ) : (
-                                  <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", alignItems: "flex-start" }}>
-                                    <span
-                                      style={{
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "0.3rem",
-                                        fontSize: "0.72rem",
-                                        fontWeight: 700,
-                                        padding: "0.25rem 0.65rem",
-                                        borderRadius: "20px",
-                                        background: currentBadge.bg,
-                                        color: currentBadge.color,
-                                        border: "1px solid rgba(0,0,0,0.06)",
-                                        whiteSpace: "nowrap",
-                                      }}
-                                    >
-                                      {currentBadge.label || (b.status ? b.status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Pending Match")}
-                                    </span>
-                                    {isOnboarded && !isCancelled && (
-                                      <span style={{ fontSize: "0.66rem", color: "#059669", fontWeight: 700 }}>
-                                        ✓ Onboarded
-                                      </span>
-                                    )}
-                                  </div>
+                                  <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", ...(statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569" }) }}>
+                                    {(statusStyle[b.status]?.label) || b.status}
+                                  </span>
                                 )}
-                                {/* Compact tutor pills below status */}
-                                {Array.isArray(b.assignedTutors) && b.assignedTutors.length > 0 && (
-                                  <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem", marginTop: "0.35rem" }}>
-                                    {b.assignedTutors.map((t) => (
-                                      <span key={t.id} style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "0.66rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.1rem 0.45rem", borderRadius: "20px", fontWeight: 700, whiteSpace: "nowrap" }}>
-                                        <GraduationCap size={10} /> {t.name}{t.subject ? ` · ${t.subject}` : ""}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </td>
-                              <td style={{ padding: "0.85rem 1rem", fontSize: "0.73rem", color: "#94a3b8", whiteSpace: "nowrap" }}>{b.date}</td>
-                              <td style={{ padding: "0.85rem 1rem" }} onClick={(e) => e.stopPropagation()}>
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                                  <button
-                                    onClick={() => openStudentDetail(b.id, b)}
-                                    style={{
-                                      background: "#f0fdf9",
-                                      border: "1px solid #99f6e4",
-                                      color: "#0d9488",
-                                      borderRadius: "6px",
-                                      padding: "0.3rem 0.65rem",
-                                      fontSize: "0.75rem",
-                                      fontWeight: 700,
-                                      cursor: "pointer",
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: "0.3rem",
-                                    }}
-                                  >
-                                    <Eye size={12} /> View Profile
-                                  </button>
-                                  {!isCancelled && !isOnboarded && (
-                                    <button
-                                      onClick={() => openOnboardGuardianModal(b)}
-                                      title="Onboard student and guardian to unlock tutor matching and timetables"
-                                      style={{
-                                        background: "#eef2ff",
-                                        border: "1px solid #c7d2fe",
-                                        color: "#4338ca",
-                                        borderRadius: "6px",
-                                        padding: "0.3rem 0.65rem",
-                                        fontSize: "0.75rem",
-                                        fontWeight: 700,
-                                        cursor: "pointer",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "0.3rem",
-                                      }}
-                                    >
-                                      <ShieldCheck size={12} /> Onboard
-                                    </button>
-                                  )}
-                                  {!isCancelled && isOnboarded && (
-                                    <button
-                                      onClick={() => openTimetableModal(b)}
-                                      title="Manage recurring timetable & generated calendar sessions"
-                                      style={{
-                                        background: "#f0f9ff",
-                                        border: "1px solid #bae6fd",
-                                        color: "#0284c7",
-                                        borderRadius: "6px",
-                                        padding: "0.3rem 0.65rem",
-                                        fontSize: "0.75rem",
-                                        fontWeight: 700,
-                                        cursor: "pointer",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "0.3rem",
-                                      }}
-                                    >
-                                      <Calendar size={12} /> Timetable
-                                    </button>
-                                  )}
-                                  {!isCancelled && (
-                                    <button
-                                      onClick={() => openLinkParentModal(b)}
-                                      title="Link student to an existing parent account"
-                                      style={{
-                                        background: "#eff6ff",
-                                        border: "1px solid #bfdbfe",
-                                        color: "#1d4ed8",
-                                        borderRadius: "6px",
-                                        padding: "0.3rem 0.65rem",
-                                        fontSize: "0.75rem",
-                                        fontWeight: 700,
-                                        cursor: "pointer",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "0.3rem",
-                                      }}
-                                    >
-                                      <Link2 size={12} /> Link Parent
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
+                                <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>{b.date}</span>
+                              </div>
+                            </div>
                           );
                         })}
-                      </tbody>
-                    </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
-            </div>
-          )}
 
-          {activeTab === "sessions" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
-              {/* Header and Student Selector */}
-              <div className="dash-card" style={{ padding: "1.25rem 1.5rem" }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "1rem" }}>
-                  <div>
-                    <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: "0 0 0.25rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                      <Calendar size={20} color="#0d9488" />
-                      Student Timetables &amp; Generated Sessions
-                    </h3>
-                    <p style={{ fontSize: "0.8rem", color: "#64748b", margin: 0 }}>
-                      Manage weekly recurring slots and schedule future lessons.
-                    </p>
-                  </div>
-
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
-                      <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#475569" }}>Select Student:</span>
-                      <select
-                        value={selectedStudentForSessionsTab || (onboardedBookings.length > 0 ? onboardedBookings[0].id : "")}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setSelectedStudentForSessionsTab(val);
-                          const st = onboardedBookings.find((b) => String(b.id) === String(val));
-                          if (st) {
-                            openTimetableModal(st);
-                          }
-                        }}
-                        style={{
-                          padding: "0.45rem 0.85rem",
-                          borderRadius: "8px",
-                          border: "1.5px solid #cbd5e1",
-                          fontSize: "0.82rem",
-                          fontWeight: 600,
-                          color: "#0f172a",
-                          background: "#fff",
-                          outline: "none",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {onboardedBookings.length === 0 ? (
-                          <option value="">No onboarded students yet</option>
-                        ) : (
-                          onboardedBookings.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              #{b.id} - {b.student} ({b.parent})
-                            </option>
-                          ))
-                        )}
-                      </select>
+              {/* ── APPLICANTS ───────────────────────────────── */}
+              {activeTab === "applicants" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+                    <div className="search-box" style={{ flex: 1, maxWidth: "340px" }}>
+                      <Search size={15} color="#94a3b8" />
+                      <input value={searchApplicants} onChange={(e) => setSearchApplicants(e.target.value)} placeholder="Search applicants…" />
                     </div>
-
-                    {onboardedBookings.length > 0 && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                      <span style={{ fontSize: "0.78rem", color: "#64748b", fontWeight: 600 }}>
+                        {isLoadingTutors ? "Loading..." : `${filteredApplicants.length} pending`}
+                      </span>
                       <button
-                        onClick={() => {
-                          const targetId = selectedStudentForSessionsTab || onboardedBookings[0].id;
-                          const st = onboardedBookings.find((b) => String(b.id) === String(targetId));
-                          if (st) openTimetableModal(st);
-                        }}
+                        onClick={fetchTutorsFromApi}
+                        disabled={isLoadingTutors}
+                        title="Reload live tutor applications from API"
                         style={{
-                          padding: "0.45rem 0.95rem",
-                          background: "linear-gradient(135deg,#20b2a4,#0d9488)",
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: "8px",
-                          fontSize: "0.8rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
+                          background: "#f1f5f9",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: "6px",
+                          padding: "0.35rem 0.65rem",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          color: "#475569",
+                          cursor: isLoadingTutors ? "not-allowed" : "pointer",
                           display: "inline-flex",
                           alignItems: "center",
                           gap: "0.35rem",
                         }}
                       >
-                        <Calendar size={14} /> Open Timetable Manager
+                        <RefreshCw size={12} style={{ animation: isLoadingTutors ? "spin 0.8s linear infinite" : "none" }} />
+                        <span>Refresh</span>
                       </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick Students Grid with direct Timetable buttons */}
-              {onboardedBookings.length === 0 ? (
-                <div className="dash-card" style={{ padding: "3rem 2rem", textAlign: "center" }}>
-                  <Calendar size={36} color="#94a3b8" style={{ marginBottom: "0.5rem" }} />
-                  <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.25rem" }}>No Onboarded Students Found</p>
-                  <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0 0 0.85rem" }}>
-                    Onboard registered students in the Students tab first before setting up timetables and calendar sessions.
-                  </p>
-                  <button
-                    onClick={() => setActiveTab("bookings")}
-                    style={{ padding: "0.45rem 1rem", background: "linear-gradient(135deg,#6366f1,#4f46e5)", color: "#fff", border: "none", borderRadius: "8px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
-                  >
-                    Go to Student Registrations
-                  </button>
-                </div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "1rem" }}>
-                  {onboardedBookings.map((b) => (
-                    <div
-                      key={b.id}
-                      className="dash-card"
-                      style={{
-                        padding: "1.1rem 1.25rem",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "space-between",
-                        gap: "0.85rem",
-                        border: "1px solid #e2e8f0",
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.4rem" }}>
-                          <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b", fontFamily: "monospace" }}>#{b.id}</span>
-                          <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", ...(statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569" }) }}>
-                            {b.status}
-                          </span>
-                        </div>
-                        <h4 style={{ margin: "0 0 0.15rem", fontSize: "0.95rem", fontWeight: 800, color: "#0f172a" }}>
-                          {b.student}
-                        </h4>
-                        <div style={{ fontSize: "0.76rem", color: "#64748b" }}>
-                          Parent: {b.parent} • {b.phone}
-                        </div>
-                        <div style={{ marginTop: "0.45rem", fontSize: "0.75rem", color: "#0d9488", fontWeight: 600 }}>
-                          🎓 {b.subject} ({b.level})
-                        </div>
-                      </div>
-
-                      <div style={{ display: "flex", gap: "0.5rem", borderTop: "1px solid #f1f5f9", paddingTop: "0.75rem" }}>
-                        <button
-                          onClick={() => openTimetableModal(b)}
-                          style={{
-                            flex: 1,
-                            padding: "0.45rem 0.75rem",
-                            background: "linear-gradient(135deg,#0284c7,#0369a1)",
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: "8px",
-                            fontSize: "0.78rem",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            gap: "0.35rem",
-                          }}
-                        >
-                          <Calendar size={13} /> Timetable &amp; Sessions
-                        </button>
-                        <button
-                          onClick={() => openStudentDetail(b.id, b)}
-                          style={{
-                            padding: "0.45rem 0.75rem",
-                            background: "#fff",
-                            border: "1px solid #cbd5e1",
-                            color: "#475569",
-                            borderRadius: "8px",
-                            fontSize: "0.78rem",
-                            fontWeight: 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Profile
-                        </button>
-                      </div>
                     </div>
-                  ))}
+                  </div>
+
+                  {isLoadingTutors ? (
+                    <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
+                      <div style={{ width: "32px", height: "32px", border: "3px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.75rem" }} />
+                      <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>Loading tutor applications…</p>
+                      <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Fetching pending applications from server</p>
+                    </div>
+                  ) : filteredApplicants.length === 0 ? (
+                    <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
+                      <CheckCircle2 size={40} color="#20b2a4" style={{ marginBottom: "0.75rem" }} />
+                      <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>All clear!</p>
+                      <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
+                        {searchApplicants ? "No applicants match your search." : "No pending applicants right now."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(330px,1fr))", gap: "1rem" }}>
+                      {filteredApplicants.map((app) => (
+                        <div key={app.id} className="dash-card" style={{ padding: "1.2rem", border: "1.5px solid #e2e8f0", cursor: "pointer", transition: "all 0.15s" }}
+                          onClick={() => openTutorDetail(app.id, app)}
+                          title="Click card to view full tutor profile dossier"
+                        >
+                          {/* Header */}
+                          <div style={{ display: "flex", alignItems: "flex-start", gap: "0.8rem", marginBottom: "0.8rem" }}>
+                            <div style={{ width: "44px", height: "44px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "1.1rem", flexShrink: 0, overflow: "hidden" }}>
+                              {app.profile_photo_url ? (
+                                <img src={app.profile_photo_url} alt={app.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                              ) : (
+                                app.name.charAt(0)
+                              )}
+                            </div>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontWeight: 800, fontSize: "0.93rem", color: "#0f172a" }}>{app.name}</div>
+                              <div style={{ fontSize: "0.76rem", color: "#64748b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{app.degree}</div>
+                              <div style={{ fontSize: "0.7rem", color: "#94a3b8", marginTop: "0.1rem" }}>Applied: {app.appliedAt}</div>
+                            </div>
+                            <span style={{ background: "#fef3c7", color: "#b45309", fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "10px", flexShrink: 0 }}>Pending</span>
+                          </div>
+
+                          {/* Tags */}
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem", marginBottom: "0.65rem" }}>
+                            {app.subjects.map((s) => (
+                              <span key={s} style={{ fontSize: "0.7rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.12rem 0.45rem", borderRadius: "20px", fontWeight: 600 }}>{s}</span>
+                            ))}
+                            {app.levels.map((l) => (
+                              <span key={l} style={{ fontSize: "0.7rem", background: "#f8fafc", color: "#475569", border: "1px solid #e2e8f0", padding: "0.12rem 0.45rem", borderRadius: "20px", fontWeight: 600 }}>{l}</span>
+                            ))}
+                          </div>
+
+                          {/* Contact Info Preview */}
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.4rem", fontSize: "0.76rem", color: "#64748b", marginBottom: "0.8rem" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                              <Mail size={12} /> {app.email}
+                            </div>
+                            <span style={{ color: "#20b2a4", fontWeight: 700, fontSize: "0.72rem", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
+                              <Eye size={12} /> View Profile ›
+                            </span>
+                          </div>
+
+                          {/* Actions */}
+                          <div style={{ display: "flex", gap: "0.45rem" }}>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                approveApplicant(app.id);
+                              }}
+                              disabled={processingApplicantIds.has(app.id)}
+                              className="action-btn"
+                              style={{
+                                background: processingApplicantIds.has(app.id) ? "#e2e8f0" : "#d1fae5",
+                                color: processingApplicantIds.has(app.id) ? "#64748b" : "#065f46",
+                                flex: 1,
+                                justifyContent: "center",
+                                cursor: processingApplicantIds.has(app.id) ? "not-allowed" : "pointer",
+                                pointerEvents: processingApplicantIds.has(app.id) ? "none" : "auto",
+                                opacity: processingApplicantIds.has(app.id) ? 0.7 : 1,
+                              }}
+                            >
+                              {processingApplicantIds.has(app.id) ? (
+                                <>
+                                  <RefreshCw size={12} className="spin" /> Onboarding…
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 size={13} /> Approve &amp; Onboard
+                                </>
+                              )}
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                declineApplicant(app.id);
+                              }}
+                              disabled={processingApplicantIds.has(app.id)}
+                              className="action-btn"
+                              style={{
+                                background: "#fee2e2",
+                                color: "#991b1b",
+                                cursor: processingApplicantIds.has(app.id) ? "not-allowed" : "pointer",
+                                pointerEvents: processingApplicantIds.has(app.id) ? "none" : "auto",
+                                opacity: processingApplicantIds.has(app.id) ? 0.6 : 1,
+                              }}
+                            >
+                              <XCircle size={13} /> Decline
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
+
+              {/* ── TUTORS ───────────────────────────────────── */}
+              {activeTab === "tutors" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+                    <div className="search-box" style={{ flex: 1, maxWidth: "340px" }}>
+                      <Search size={15} color="#94a3b8" />
+                      <input value={searchTutors} onChange={(e) => setSearchTutors(e.target.value)} placeholder="Search tutors…" />
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+                      <span style={{ fontSize: "0.78rem", color: "#64748b", fontWeight: 600 }}>{filteredTutors.length} enrolled</span>
+                      {tutorStats.pending_photo_verification !== undefined && tutorStats.pending_photo_verification > 0 && (
+                        <span style={{ fontSize: "0.74rem", background: "#fef3c7", color: "#b45309", border: "1px solid #fde68a", padding: "0.2rem 0.6rem", borderRadius: "20px", fontWeight: 700 }}>
+                          📸 {tutorStats.pending_photo_verification} photo pending verification
+                        </span>
+                      )}
+                      {tutorStats.public_verified !== undefined && tutorStats.public_verified > 0 && (
+                        <span style={{ fontSize: "0.74rem", background: "#f0fdf4", color: "#166534", border: "1px solid #bbf7d0", padding: "0.2rem 0.6rem", borderRadius: "20px", fontWeight: 700 }}>
+                          🌐 {tutorStats.public_verified} public verified
+                        </span>
+                      )}
+                      <button
+                        onClick={fetchTutorsFromApi}
+                        disabled={isLoadingTutors}
+                        title="Reload live tutors from API"
+                        style={{
+                          background: "#f1f5f9",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: "6px",
+                          padding: "0.45rem 0.65rem",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          color: "#475569",
+                          cursor: isLoadingTutors ? "not-allowed" : "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                        }}
+                      >
+                        <RefreshCw size={12} style={{ animation: isLoadingTutors ? "spin 0.8s linear infinite" : "none" }} />
+                        <span>Refresh</span>
+                      </button>
+                      <button
+                        onClick={() => setIsAddTutorOpen(true)}
+                        style={{
+                          background: "linear-gradient(135deg,#20b2a4,#0d9488)",
+                          color: "#fff",
+                          border: "none",
+                          borderRadius: "8px",
+                          padding: "0.45rem 0.9rem",
+                          fontSize: "0.82rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                          boxShadow: "0 2px 6px rgba(32,178,164,0.25)",
+                        }}
+                      >
+                        <UserPlus size={15} />
+                        <span>Enroll Tutor</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {isLoadingTutors ? (
+                    <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
+                      <div style={{ width: "32px", height: "32px", border: "3px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.75rem" }} />
+                      <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>Loading enrolled tutors…</p>
+                      <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Fetching active tutor roster from server</p>
+                    </div>
+                  ) : filteredTutors.length === 0 ? (
+                    <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
+                      <GraduationCap size={40} color="#94a3b8" style={{ marginBottom: "0.75rem" }} />
+                      <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>No enrolled tutors yet</p>
+                      <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
+                        {searchTutors ? "No tutors match your search criteria." : "Approve pending applicants or click 'Add New Tutor' above."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(270px,1fr))", gap: "1rem" }}>
+                      {filteredTutors.map((t) => {
+                        const attachedStudents = getAttachedStudentsForTutor(t.id, t.name, t);
+                        const studentCount = attachedStudents.length;
+                        const tutorPhoto = t.profile_photo_url || (t.img && !t.img.includes("tutor-1.jpg") ? t.img : null);
+                        return (
+                          <div key={t.id} className="dash-card" style={{ padding: "1.2rem", border: "1.5px solid #e2e8f0", cursor: "pointer", transition: "all 0.15s" }}
+                            onClick={() => openTutorDetail(t.id, t)}
+                            title="Click card to view full tutor profile dossier"
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.8rem", marginBottom: "0.85rem" }}>
+                              {tutorPhoto ? (
+                                <div style={{ width: "48px", height: "48px", borderRadius: "50%", overflow: "hidden", border: "2px solid #20b2a4", flexShrink: 0, background: "#f0fdf9" }}>
+                                  <img src={tutorPhoto} alt={t.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                                </div>
+                              ) : (
+                                <div style={{
+                                  width: "48px",
+                                  height: "48px",
+                                  borderRadius: "50%",
+                                  background: "linear-gradient(135deg,#20b2a4,#0d9488)",
+                                  color: "#fff",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  fontWeight: 800,
+                                  fontSize: "1rem",
+                                  flexShrink: 0,
+                                  border: "2px solid #99f6e4",
+                                  boxShadow: "0 2px 6px rgba(13,148,136,0.2)",
+                                }}>
+                                  {t.name ? t.name.split(" ").filter(Boolean).map((n) => n[0]).slice(0, 2).join("").toUpperCase() : "T"}
+                                </div>
+                              )}
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontWeight: 800, fontSize: "0.88rem", color: "#0f172a", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</div>
+                                <div style={{ fontSize: "0.73rem", color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.school}</div>
+                              </div>
+                              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.25rem", flexShrink: 0 }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
+                                  {t.is_photo_verified && (
+                                    <span title="Profile photo verified" style={{ background: "#dbeafe", color: "#1e40af", fontSize: "0.62rem", fontWeight: 700, padding: "0.1rem 0.35rem", borderRadius: "6px" }}>
+                                      ✓ Photo
+                                    </span>
+                                  )}
+                                  {t.is_public && (
+                                    <span title="Visible on public website" style={{ background: "#dcfce7", color: "#166534", fontSize: "0.62rem", fontWeight: 700, padding: "0.1rem 0.35rem", borderRadius: "6px" }}>
+                                      Public
+                                    </span>
+                                  )}
+                                  <span style={{ background: "#d1fae5", color: "#065f46", fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "10px" }}>Active</span>
+                                </div>
+                                <span style={{
+                                  background: studentCount > 0 ? "#ecfdf5" : "#f1f5f9",
+                                  color: studentCount > 0 ? "#065f46" : "#64748b",
+                                  border: `1px solid ${studentCount > 0 ? "#a7f3d0" : "#e2e8f0"}`,
+                                  fontSize: "0.65rem",
+                                  fontWeight: 700,
+                                  padding: "0.1rem 0.45rem",
+                                  borderRadius: "8px",
+                                  whiteSpace: "nowrap",
+                                }}>
+                                  Student {studentCount} active
+                                </span>
+                              </div>
+                            </div>
+
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.75rem" }}>
+                              {t.subject.split(",").map((s) => (
+                                <span key={s} style={{ fontSize: "0.7rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.12rem 0.45rem", borderRadius: "20px", fontWeight: 600 }}>{s.trim()}</span>
+                              ))}
+                            </div>
+
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem", marginBottom: "0.75rem" }}>
+                              {[
+                                { l: "Students", v: `Student ${studentCount} active` },
+                                { l: "Tutor ID", v: `#${t.id}` },
+                              ].map(({ l, v }) => (
+                                <div key={l} style={{ background: "#f8fafc", borderRadius: "6px", padding: "0.32rem 0.55rem" }}>
+                                  <div style={{ fontSize: "0.62rem", color: "#94a3b8", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" }}>{l}</div>
+                                  <div style={{ fontSize: "0.76rem", color: l === "Students" && studentCount > 0 ? "#0d9488" : "#0f172a", fontWeight: 700 }}>{v}</div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {/* Attached Student(s) Preview */}
+                            <div style={{ background: attachedStudents.length > 0 ? "#f0fdf9" : "#f8fafc", border: `1px solid ${attachedStudents.length > 0 ? "#99f6e4" : "#e2e8f0"}`, borderRadius: "8px", padding: "0.45rem 0.65rem", marginBottom: "0.75rem" }}>
+                              <div style={{ fontSize: "0.64rem", fontWeight: 800, color: attachedStudents.length > 0 ? "#0d9488" : "#64748b", textTransform: "uppercase", letterSpacing: "0.03em", marginBottom: "0.25rem", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                                  <Users size={11} /> Attached Student{attachedStudents.length === 1 ? "" : "s"}
+                                </span>
+                                <span style={{ fontWeight: 700, color: attachedStudents.length > 0 ? "#065f46" : "#94a3b8" }}>
+                                  Student {studentCount} active
+                                </span>
+                              </div>
+                              {attachedStudents.length > 0 ? (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
+                                  {attachedStudents.map((st) => (
+                                    <span key={st.id} style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0f172a", background: "#fff", border: "1px solid #99f6e4", borderRadius: "10px", padding: "0.12rem 0.45rem", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
+                                      <span>👤</span> {st.name}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontStyle: "italic" }}>
+                                  No students attached yet
+                                </div>
+                              )}
+                            </div>
+
+                            <div style={{ display: "flex", gap: "0.45rem" }}>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); openTutorDetail(t.id, t); }}
+                                className="action-btn"
+                                style={{ background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", flex: 1, justifyContent: "center" }}
+                              >
+                                <Eye size={13} /> View
+                              </button>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); openEditTutorModal(t as any); }}
+                                className="action-btn"
+                                style={{ background: "#f8fafc", color: "#334155", border: "1px solid #cbd5e1", padding: "0.35rem 0.6rem" }}
+                                title="Edit tutor details"
+                              >
+                                <Edit3 size={13} /> Edit
+                              </button>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); openTutorPayoutModal(t); }}
+                                className="action-btn"
+                                style={{ background: "#ecfdf5", color: "#047857", border: "1px solid #a7f3d0", padding: "0.35rem 0.65rem" }}
+                                title="Set hourly rate & view payouts"
+                              >
+                                <DollarSign size={13} /> Rate &amp; Payouts
+                              </button>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); removeTutor(t.id); }}
+                                className="action-btn"
+                                style={{ background: "#fee2e2", color: "#991b1b" }}
+                                title="Remove from roster"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ── BOOKINGS / STUDENT REGISTRATIONS ───────────── */}
+              {activeTab === "bookings" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+                    <div className="search-box" style={{ flex: 1, maxWidth: "340px" }}>
+                      <Search size={15} color="#94a3b8" />
+                      <input value={searchBookings} onChange={(e) => setSearchBookings(e.target.value)} placeholder="Search students / registrations\u2026" />
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                      {[
+                        { id: "all", label: `All (${bookings.length})` },
+                        { id: "pending_onboarding", label: `Pending Onboarding (${studentStats.pending_onboarding ?? bookings.filter((b) => !b.is_onboarded && b.rawStatus !== "cancelled").length})` },
+                        { id: "onboarded", label: `Onboarded (${studentStats.onboarded ?? bookings.filter((b) => b.is_onboarded).length})` },
+                        { id: "pending_match", label: `Pending Match (${studentStats.pending_match || 0})` },
+                        { id: "matched", label: `Matched (${studentStats.matched || 0})` },
+                        { id: "cancelled", label: `Cancelled (${studentStats.cancelled || 0})` },
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          onClick={() => setStudentStatusFilter(tab.id)}
+                          style={{
+                            padding: "0.3rem 0.65rem",
+                            borderRadius: "20px",
+                            fontSize: "0.74rem",
+                            fontWeight: 700,
+                            border: "1px solid",
+                            cursor: "pointer",
+                            borderColor: studentStatusFilter === tab.id ? "#20b2a4" : "#e2e8f0",
+                            background: studentStatusFilter === tab.id ? "#f0fdf9" : "#fff",
+                            color: studentStatusFilter === tab.id ? "#0d9488" : "#64748b",
+                          }}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                      <button
+                        onClick={() => openLinkParentModal()}
+                        style={{
+                          background: "#eff6ff",
+                          border: "1px solid #bfdbfe",
+                          borderRadius: "8px",
+                          padding: "0.35rem 0.7rem",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                          fontSize: "0.75rem",
+                          color: "#1d4ed8",
+                          fontWeight: 700,
+                        }}
+                        title="Connect an existing student record to an existing parent account"
+                      >
+                        <Link2 size={13} /> Link Existing Parent
+                      </button>
+                      <button
+                        onClick={() => fetchStudentsFromApi()}
+                        style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.35rem 0.65rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.3rem", fontSize: "0.75rem", color: "#64748b", fontWeight: 600 }}
+                      >
+                        <RefreshCw size={13} className={isLoadingStudents ? "spin" : ""} /> Refresh
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Desktop table */}
+                  {isLoadingStudents ? (
+                    <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
+                      <div style={{ width: "32px", height: "32px", border: "3px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.7s linear infinite", margin: "0 auto 0.75rem" }} />
+                      <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>Loading student registrations…</p>
+                      <p style={{ fontSize: "0.82rem", color: "#64748b", margin: 0 }}>Fetching student inquiries and assigned tutors</p>
+                    </div>
+                  ) : filteredBookings.length === 0 ? (
+                    <div className="dash-card" style={{ padding: "3.5rem 2rem", textAlign: "center" }}>
+                      <Calendar size={40} color="#94a3b8" style={{ marginBottom: "0.75rem" }} />
+                      <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.3rem" }}>No registrations found</p>
+                      <p style={{ fontSize: "0.85rem", color: "#64748b", margin: 0 }}>
+                        {searchBookings || studentStatusFilter !== "all"
+                          ? "No student registrations match your filter criteria."
+                          : "No students registered yet."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="dash-card" style={{ overflow: "hidden" }}>
+                      <div style={{ overflowX: "auto" }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "750px" }}>
+                          <thead>
+                            <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                              {["ID", "Student / Parent", "Subject & Level", "Contact", "Matching Status", "Date", "Action"].map((h) => (
+                                <th key={h} style={{ padding: "0.7rem 1rem", fontSize: "0.7rem", fontWeight: 700, color: "#64748b", textAlign: "left", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap" }}>{h}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredBookings.map((b, i) => {
+                              const isOnboarded = Boolean(b.is_onboarded || b.onboarded_at);
+                              const isCancelled = b.rawStatus === "cancelled" || b.status === "cancelled";
+                              const currentBadge = statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569", label: b.status };
+                              return (
+                                <tr
+                                  key={b.id}
+                                  className="table-row"
+                                  onClick={() => openStudentDetail(b.id, b)}
+                                  style={{ borderBottom: i < filteredBookings.length - 1 ? "1px solid #f1f5f9" : "none", cursor: "pointer" }}
+                                >
+                                  <td style={{ padding: "0.85rem 1rem", fontSize: "0.72rem", fontWeight: 700, color: "#64748b", fontFamily: "monospace" }}>#{b.id}</td>
+                                  <td style={{ padding: "0.85rem 1rem" }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                                      <span style={{ fontWeight: 700, fontSize: "0.84rem", color: "#0f172a" }}>{b.student}</span>
+                                      {b.username && (
+                                        <span style={{ fontSize: "0.68rem", fontWeight: 700, fontFamily: "monospace", color: "#0284c7", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "9999px", padding: "0.08rem 0.45rem" }}>
+                                          @{b.username}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div style={{ fontSize: "0.73rem", color: "#64748b" }}>Parent: {b.parent}</div>
+                                  </td>
+                                  <td style={{ padding: "0.85rem 1rem" }}>
+                                    <div style={{ fontWeight: 600, fontSize: "0.8rem", color: "#0f172a" }}>{b.subject}</div>
+                                    <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>{b.level}</div>
+                                  </td>
+                                  <td style={{ padding: "0.85rem 1rem" }}>
+                                    <div style={{ fontSize: "0.78rem", color: "#0f172a", fontWeight: 500 }}>{b.guardian_email || b.email || "—"}</div>
+                                    <div style={{ fontSize: "0.72rem", color: "#64748b" }}>{b.phone}</div>
+                                  </td>
+                                  <td style={{ padding: "0.85rem 1rem" }}>
+                                    {!isOnboarded && !isCancelled ? (
+                                      <span
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "0.3rem",
+                                          fontSize: "0.72rem",
+                                          fontWeight: 700,
+                                          padding: "0.25rem 0.65rem",
+                                          borderRadius: "20px",
+                                          background: "#eef2ff",
+                                          color: "#4338ca",
+                                          border: "1px solid #c7d2fe",
+                                          whiteSpace: "nowrap",
+                                        }}
+                                      >
+                                        Pending Onboarding
+                                      </span>
+                                    ) : (
+                                      <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", alignItems: "flex-start" }}>
+                                        <span
+                                          style={{
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: "0.3rem",
+                                            fontSize: "0.72rem",
+                                            fontWeight: 700,
+                                            padding: "0.25rem 0.65rem",
+                                            borderRadius: "20px",
+                                            background: currentBadge.bg,
+                                            color: currentBadge.color,
+                                            border: "1px solid rgba(0,0,0,0.06)",
+                                            whiteSpace: "nowrap",
+                                          }}
+                                        >
+                                          {currentBadge.label || (b.status ? b.status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Pending Match")}
+                                        </span>
+                                        {isOnboarded && !isCancelled && (
+                                          <span style={{ fontSize: "0.66rem", color: "#059669", fontWeight: 700 }}>
+                                            ✓ Onboarded
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    {/* Compact tutor pills below status */}
+                                    {Array.isArray(b.assignedTutors) && b.assignedTutors.length > 0 && (
+                                      <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem", marginTop: "0.35rem" }}>
+                                        {b.assignedTutors.map((t) => (
+                                          <span key={t.id} style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "0.66rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.1rem 0.45rem", borderRadius: "20px", fontWeight: 700, whiteSpace: "nowrap" }}>
+                                            <GraduationCap size={10} /> {t.name}{t.subject ? ` · ${t.subject}` : ""}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td style={{ padding: "0.85rem 1rem", fontSize: "0.73rem", color: "#94a3b8", whiteSpace: "nowrap" }}>{b.date}</td>
+                                  <td style={{ padding: "0.85rem 1rem" }} onClick={(e) => e.stopPropagation()}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                                      <button
+                                        onClick={() => openStudentDetail(b.id, b)}
+                                        style={{
+                                          background: "#f0fdf9",
+                                          border: "1px solid #99f6e4",
+                                          color: "#0d9488",
+                                          borderRadius: "6px",
+                                          padding: "0.3rem 0.65rem",
+                                          fontSize: "0.75rem",
+                                          fontWeight: 700,
+                                          cursor: "pointer",
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "0.3rem",
+                                        }}
+                                      >
+                                        <Eye size={12} /> View Profile
+                                      </button>
+                                      {!isCancelled && !isOnboarded && (
+                                        <button
+                                          onClick={() => openOnboardGuardianModal(b)}
+                                          title="Onboard student and guardian to unlock tutor matching and timetables"
+                                          style={{
+                                            background: "#eef2ff",
+                                            border: "1px solid #c7d2fe",
+                                            color: "#4338ca",
+                                            borderRadius: "6px",
+                                            padding: "0.3rem 0.65rem",
+                                            fontSize: "0.75rem",
+                                            fontWeight: 700,
+                                            cursor: "pointer",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: "0.3rem",
+                                          }}
+                                        >
+                                          <ShieldCheck size={12} /> Onboard
+                                        </button>
+                                      )}
+                                      {!isCancelled && isOnboarded && (
+                                        <button
+                                          onClick={() => openTimetableModal(b)}
+                                          title="Manage recurring timetable & generated calendar sessions"
+                                          style={{
+                                            background: "#f0f9ff",
+                                            border: "1px solid #bae6fd",
+                                            color: "#0284c7",
+                                            borderRadius: "6px",
+                                            padding: "0.3rem 0.65rem",
+                                            fontSize: "0.75rem",
+                                            fontWeight: 700,
+                                            cursor: "pointer",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: "0.3rem",
+                                          }}
+                                        >
+                                          <Calendar size={12} /> Timetable
+                                        </button>
+                                      )}
+                                      {!isCancelled && (
+                                        <button
+                                          onClick={() => openLinkParentModal(b)}
+                                          title="Link student to an existing parent account"
+                                          style={{
+                                            background: "#eff6ff",
+                                            border: "1px solid #bfdbfe",
+                                            color: "#1d4ed8",
+                                            borderRadius: "6px",
+                                            padding: "0.3rem 0.65rem",
+                                            fontSize: "0.75rem",
+                                            fontWeight: 700,
+                                            cursor: "pointer",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: "0.3rem",
+                                          }}
+                                        >
+                                          <Link2 size={12} /> Link Parent
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === "sessions" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }} className="page-enter">
+                  {/* Header and Student Selector */}
+                  <div className="dash-card" style={{ padding: "1.25rem 1.5rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "1rem" }}>
+                      <div>
+                        <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#0f172a", margin: "0 0 0.25rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                          <Calendar size={20} color="#0d9488" />
+                          Student Timetables &amp; Generated Sessions
+                        </h3>
+                        <p style={{ fontSize: "0.8rem", color: "#64748b", margin: 0 }}>
+                          Manage weekly recurring slots and schedule future lessons.
+                        </p>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                          <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#475569" }}>Select Student:</span>
+                          <select
+                            value={selectedStudentForSessionsTab || (onboardedBookings.length > 0 ? onboardedBookings[0].id : "")}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSelectedStudentForSessionsTab(val);
+                              const st = onboardedBookings.find((b) => String(b.id) === String(val));
+                              if (st) {
+                                openTimetableModal(st);
+                              }
+                            }}
+                            style={{
+                              padding: "0.45rem 0.85rem",
+                              borderRadius: "8px",
+                              border: "1.5px solid #cbd5e1",
+                              fontSize: "0.82rem",
+                              fontWeight: 600,
+                              color: "#0f172a",
+                              background: "#fff",
+                              outline: "none",
+                              cursor: "pointer",
+                            }}
+                          >
+                            {onboardedBookings.length === 0 ? (
+                              <option value="">No onboarded students yet</option>
+                            ) : (
+                              onboardedBookings.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  #{b.id} - {b.student} ({b.parent})
+                                </option>
+                              ))
+                            )}
+                          </select>
+                        </div>
+
+                        {onboardedBookings.length > 0 && (
+                          <button
+                            onClick={() => {
+                              const targetId = selectedStudentForSessionsTab || onboardedBookings[0].id;
+                              const st = onboardedBookings.find((b) => String(b.id) === String(targetId));
+                              if (st) openTimetableModal(st);
+                            }}
+                            style={{
+                              padding: "0.45rem 0.95rem",
+                              background: "linear-gradient(135deg,#20b2a4,#0d9488)",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "8px",
+                              fontSize: "0.8rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "0.35rem",
+                            }}
+                          >
+                            <Calendar size={14} /> Open Timetable Manager
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Students Grid with direct Timetable buttons */}
+                  {onboardedBookings.length === 0 ? (
+                    <div className="dash-card" style={{ padding: "3rem 2rem", textAlign: "center" }}>
+                      <Calendar size={36} color="#94a3b8" style={{ marginBottom: "0.5rem" }} />
+                      <p style={{ fontWeight: 700, color: "#0f172a", margin: "0 0 0.25rem" }}>No Onboarded Students Found</p>
+                      <p style={{ fontSize: "0.8rem", color: "#64748b", margin: "0 0 0.85rem" }}>
+                        Onboard registered students in the Students tab first before setting up timetables and calendar sessions.
+                      </p>
+                      <button
+                        onClick={() => setActiveTab("bookings")}
+                        style={{ padding: "0.45rem 1rem", background: "linear-gradient(135deg,#6366f1,#4f46e5)", color: "#fff", border: "none", borderRadius: "8px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        Go to Student Registrations
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "1rem" }}>
+                      {onboardedBookings.map((b) => (
+                        <div
+                          key={b.id}
+                          className="dash-card"
+                          style={{
+                            padding: "1.1rem 1.25rem",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "space-between",
+                            gap: "0.85rem",
+                            border: "1px solid #e2e8f0",
+                          }}
+                        >
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.4rem" }}>
+                              <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b", fontFamily: "monospace" }}>#{b.id}</span>
+                              <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: "20px", ...(statusStyle[b.status] || { bg: "#f1f5f9", color: "#475569" }) }}>
+                                {b.status}
+                              </span>
+                            </div>
+                            <h4 style={{ margin: "0 0 0.15rem", fontSize: "0.95rem", fontWeight: 800, color: "#0f172a" }}>
+                              {b.student}
+                            </h4>
+                            <div style={{ fontSize: "0.76rem", color: "#64748b" }}>
+                              Parent: {b.parent} • {b.phone}
+                            </div>
+                            <div style={{ marginTop: "0.45rem", fontSize: "0.75rem", color: "#0d9488", fontWeight: 600 }}>
+                              🎓 {b.subject} ({b.level})
+                            </div>
+                          </div>
+
+                          <div style={{ display: "flex", gap: "0.5rem", borderTop: "1px solid #f1f5f9", paddingTop: "0.75rem" }}>
+                            <button
+                              onClick={() => openTimetableModal(b)}
+                              style={{
+                                flex: 1,
+                                padding: "0.45rem 0.75rem",
+                                background: "linear-gradient(135deg,#0284c7,#0369a1)",
+                                color: "#fff",
+                                border: "none",
+                                borderRadius: "8px",
+                                fontSize: "0.78rem",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: "0.35rem",
+                              }}
+                            >
+                              <Calendar size={13} /> Timetable &amp; Sessions
+                            </button>
+                            <button
+                              onClick={() => openStudentDetail(b.id, b)}
+                              style={{
+                                padding: "0.45rem 0.75rem",
+                                background: "#fff",
+                                border: "1px solid #cbd5e1",
+                                color: "#475569",
+                                borderRadius: "8px",
+                                fontSize: "0.78rem",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Profile
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -5322,12 +5366,7 @@ export default function AdminDashboard() {
                   </div>
 
                   <div style={{ flex: 1, overflowY: "auto", maxHeight: "650px" }}>
-                    {adminChatsLoading && adminChats.length === 0 ? (
-                      <div style={{ padding: "3rem 1.5rem", textAlign: "center", color: "#94a3b8" }}>
-                        <RefreshCw size={24} className="spin" style={{ margin: "0 auto 0.75rem auto", display: "block" }} />
-                        <p style={{ fontSize: "0.82rem", margin: 0 }}>Loading conversations...</p>
-                      </div>
-                    ) : adminChats.length === 0 ? (
+                    {adminChats.length === 0 && !adminChatsLoading ? (
                       <div style={{ padding: "3rem 1.5rem", textAlign: "center", color: "#94a3b8" }}>
                         <MessageSquare size={32} style={{ margin: "0 auto 0.75rem auto", display: "block", color: "#cbd5e1" }} />
                         <p style={{ fontSize: "0.85rem", fontWeight: 600, color: "#64748b", margin: "0 0 0.25rem 0" }}>
@@ -5397,22 +5436,22 @@ export default function AdminDashboard() {
                                       conv.type === "student_tutor"
                                         ? "#dcfce7"
                                         : conv.type === "tutor_admin"
-                                        ? "#fef3c7"
-                                        : conv.type === "parent_admin"
-                                        ? "#f3e8ff"
-                                        : conv.type === "student_admin"
-                                        ? "#e0f2fe"
-                                        : "#f1f5f9",
+                                          ? "#fef3c7"
+                                          : conv.type === "parent_admin"
+                                            ? "#f3e8ff"
+                                            : conv.type === "student_admin"
+                                              ? "#e0f2fe"
+                                              : "#f1f5f9",
                                     color:
                                       conv.type === "student_tutor"
                                         ? "#15803d"
                                         : conv.type === "tutor_admin"
-                                        ? "#b45309"
-                                        : conv.type === "parent_admin"
-                                        ? "#7e22ce"
-                                        : conv.type === "student_admin"
-                                        ? "#0369a1"
-                                        : "#475569",
+                                          ? "#b45309"
+                                          : conv.type === "parent_admin"
+                                            ? "#7e22ce"
+                                            : conv.type === "student_admin"
+                                              ? "#0369a1"
+                                              : "#475569",
                                   }}
                                 >
                                   {conv.type.replace(/_/g, " ")}
@@ -5421,9 +5460,9 @@ export default function AdminDashboard() {
                                 <span style={{ fontSize: "0.7rem", color: "#94a3b8" }}>
                                   {conv.last_message_at
                                     ? new Date(conv.last_message_at).toLocaleDateString("en-GB", {
-                                        day: "numeric",
-                                        month: "short",
-                                      })
+                                      day: "numeric",
+                                      month: "short",
+                                    })
                                     : "No messages"}
                                 </span>
                               </div>
@@ -5618,22 +5657,22 @@ export default function AdminDashboard() {
                                       selectedAdminConv.type === "student_tutor"
                                         ? "#dcfce7"
                                         : selectedAdminConv.type === "tutor_admin"
-                                        ? "#fef3c7"
-                                        : selectedAdminConv.type === "parent_admin"
-                                        ? "#f3e8ff"
-                                        : selectedAdminConv.type === "student_admin"
-                                        ? "#e0f2fe"
-                                        : "#f1f5f9",
+                                          ? "#fef3c7"
+                                          : selectedAdminConv.type === "parent_admin"
+                                            ? "#f3e8ff"
+                                            : selectedAdminConv.type === "student_admin"
+                                              ? "#e0f2fe"
+                                              : "#f1f5f9",
                                     color:
                                       selectedAdminConv.type === "student_tutor"
                                         ? "#15803d"
                                         : selectedAdminConv.type === "tutor_admin"
-                                        ? "#b45309"
-                                        : selectedAdminConv.type === "parent_admin"
-                                        ? "#7e22ce"
-                                        : selectedAdminConv.type === "student_admin"
-                                        ? "#0369a1"
-                                        : "#475569",
+                                          ? "#b45309"
+                                          : selectedAdminConv.type === "parent_admin"
+                                            ? "#7e22ce"
+                                            : selectedAdminConv.type === "student_admin"
+                                              ? "#0369a1"
+                                              : "#475569",
                                   }}
                                 >
                                   {selectedAdminConv.type.replace(/_/g, " ")}
@@ -5719,12 +5758,7 @@ export default function AdminDashboard() {
                           background: "#fafafa",
                         }}
                       >
-                        {adminConvLoading && adminConvMessages.length === 0 ? (
-                          <div style={{ textAlign: "center", padding: "3rem", color: "#94a3b8" }}>
-                            <RefreshCw size={24} className="spin" style={{ margin: "0 auto 0.75rem auto", display: "block" }} />
-                            <p style={{ fontSize: "0.82rem", margin: 0 }}>Loading message history...</p>
-                          </div>
-                        ) : adminConvMessages.length === 0 ? (
+                        {adminConvMessages.length === 0 && !adminConvLoading ? (
                           <div style={{ textAlign: "center", padding: "3rem", color: "#94a3b8" }}>
                             <p style={{ fontSize: "0.84rem", margin: 0 }}>No messages found in this conversation.</p>
                           </div>
@@ -5779,15 +5813,37 @@ export default function AdminDashboard() {
                                     {msg.created_at_human ||
                                       (msg.created_at
                                         ? new Date(msg.created_at).toLocaleTimeString("en-GB", {
-                                            hour: "2-digit",
-                                            minute: "2-digit",
-                                            day: "numeric",
-                                            month: "short",
-                                          })
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                          day: "numeric",
+                                          month: "short",
+                                        })
                                         : "")}
                                   </span>
                                   {msg.edited_at && (
                                     <span style={{ fontStyle: "italic", color: "#94a3b8" }}>(edited)</span>
+                                  )}
+                                  {!msg.is_deleted && (msg.sender?.id === currentUser?.id || msg.send_status) && (
+                                    msg.send_status === "sending" ? (
+                                      <span title="Sending..." style={{ display: "inline-flex", alignItems: "center", color: "#94a3b8" }}>
+                                        <Clock size={11} />
+                                      </span>
+                                    ) : msg.send_status === "failed" ? (
+                                      <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem", color: "#dc2626", fontWeight: 700 }}>
+                                        <span>Unsent</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => retryAdminMessageReply(msg)}
+                                          style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#dc2626", borderRadius: "4px", padding: "0.05rem 0.35rem", fontSize: "0.66rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}
+                                        >
+                                          <RotateCcw size={10} /> Retry
+                                        </button>
+                                      </span>
+                                    ) : (
+                                      <span title="Sent" style={{ display: "inline-flex", alignItems: "center", color: "#0d9488" }}>
+                                        <Check size={12} />
+                                      </span>
+                                    )
                                   )}
                                 </div>
 
@@ -5801,13 +5857,13 @@ export default function AdminDashboard() {
                                     background: msg.is_deleted
                                       ? "#fef2f2"
                                       : isTutor
-                                      ? "#f0fdfa"
-                                      : "#ffffff",
+                                        ? "#f0fdfa"
+                                        : "#ffffff",
                                     border: msg.is_deleted
                                       ? "1px dashed #fca5a5"
                                       : isTutor
-                                      ? "1px solid #ccfbf1"
-                                      : "1px solid #e2e8f0",
+                                        ? "1px solid #ccfbf1"
+                                        : "1px solid #e2e8f0",
                                     color: msg.is_deleted ? "#991b1b" : "#1e293b",
                                     boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
                                   }}
@@ -5969,23 +6025,23 @@ export default function AdminDashboard() {
 
                           <button
                             type="submit"
-                            disabled={isSendingAdminReply || (!adminReplyText.trim() && !adminReplyAttachment)}
+                            disabled={!adminReplyText.trim() && !adminReplyAttachment}
                             style={{
                               padding: "0.5rem 0.95rem",
                               borderRadius: "8px",
                               border: "none",
-                              background: (!adminReplyText.trim() && !adminReplyAttachment) || isSendingAdminReply ? "#94a3b8" : "#0d9488",
+                              background: !adminReplyText.trim() && !adminReplyAttachment ? "#94a3b8" : "#0d9488",
                               color: "#fff",
                               fontSize: "0.78rem",
                               fontWeight: 700,
-                              cursor: (!adminReplyText.trim() && !adminReplyAttachment) || isSendingAdminReply ? "not-allowed" : "pointer",
+                              cursor: !adminReplyText.trim() && !adminReplyAttachment ? "not-allowed" : "pointer",
                               display: "flex",
                               alignItems: "center",
                               gap: "0.35rem",
                             }}
                           >
                             <Send size={13} />
-                            {isSendingAdminReply ? "Sending..." : "Send"}
+                            Send
                           </button>
                         </div>
                       </form>
@@ -6014,6 +6070,21 @@ export default function AdminDashboard() {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* ── Monthly Progress Reports Tab (Admin - Monthly Reports) ── */}
+          {activeTab === "monthly_reports" && (
+            <AdminMonthlyReportsSection
+              getBackendApiUrl={getBackendApiUrl}
+              getAuthHeaders={getAuthHeaders}
+              students={bookings.map((b) => ({
+                id: resolveStudentId(b.student_id ?? b.id),
+                student_name: b.student || `Student #${resolveStudentId(b.student_id ?? b.id)}`,
+              }))}
+              tutors={tutors.map((t) => ({ id: t.id, name: t.name }))}
+              showToast={showToast}
+              onCountsChange={(c) => setMonthlyReportsSubmittedCount(c.submitted)}
+            />
           )}
 
           {/* ── Operational Data Wipe Tab (Admin Management) ── */}
@@ -6705,6 +6776,7 @@ export default function AdminDashboard() {
                 { id: "overview", label: "Dossier & Profile", icon: <Users size={15} /> },
                 { id: "assignments", label: "Assignments", icon: <BookOpen size={15} />, count: studentAssignments.length },
                 { id: "activity", label: "Activity Timeline", icon: <Activity size={15} />, count: studentActivities.length },
+                { id: "monthly_reports", label: "Monthly Reports", icon: <CalendarClock size={15} /> },
               ].map((tab) => {
                 const isActive = studentModalTab === tab.id;
                 return (
@@ -6759,281 +6831,281 @@ export default function AdminDashboard() {
 
             {/* Modal Body */}
             {studentModalTab === "overview" && (
-            <div style={{ padding: "1.5rem", display: "flex", flexDirection: "column", gap: "1.2rem" }}>
-              {/* Status Header */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem", background: "#f8fafc", padding: "0.75rem 1rem", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
-                <div>
-                  <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 700, textTransform: "uppercase" }}>Enrollment &amp; Matching Status</div>
-                  <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#0f172a", textTransform: "capitalize" }}>
-                    {selectedStudent.status === "cancelled"
-                      ? "Cancelled"
-                      : !(selectedStudent.is_onboarded || selectedStudent.onboarded_at)
-                      ? "Pending Student & Guardian Onboarding"
-                      : (selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match")}
+              <div style={{ padding: "1.5rem", display: "flex", flexDirection: "column", gap: "1.2rem" }}>
+                {/* Status Header */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem", background: "#f8fafc", padding: "0.75rem 1rem", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
+                  <div>
+                    <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 700, textTransform: "uppercase" }}>Enrollment &amp; Matching Status</div>
+                    <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#0f172a", textTransform: "capitalize" }}>
+                      {selectedStudent.status === "cancelled"
+                        ? "Cancelled"
+                        : !(selectedStudent.is_onboarded || selectedStudent.onboarded_at)
+                          ? "Pending Student & Guardian Onboarding"
+                          : (selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match")}
+                    </div>
                   </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-                  {selectedStudent.status !== "cancelled" && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                    {selectedStudent.status !== "cancelled" && (
+                      <span
+                        style={{
+                          fontSize: "0.72rem",
+                          fontWeight: 700,
+                          padding: "0.25rem 0.65rem",
+                          borderRadius: "20px",
+                          background: (selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "#d1fae5" : "#eef2ff",
+                          color: (selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "#065f46" : "#4338ca",
+                          border: "1px solid rgba(0,0,0,0.06)",
+                        }}
+                      >
+                        {(selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "✓ Onboarded" : "Onboarding Required"}
+                      </span>
+                    )}
                     <span
                       style={{
                         fontSize: "0.72rem",
                         fontWeight: 700,
                         padding: "0.25rem 0.65rem",
                         borderRadius: "20px",
-                        background: (selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "#d1fae5" : "#eef2ff",
-                        color: (selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "#065f46" : "#4338ca",
+                        background: selectedStudent.status === "matched" ? "#d1fae5" : selectedStudent.status === "completed" ? "#e0f2fe" : selectedStudent.status === "cancelled" ? "#fee2e2" : "#fef3c7",
+                        color: selectedStudent.status === "matched" ? "#065f46" : selectedStudent.status === "completed" ? "#0369a1" : selectedStudent.status === "cancelled" ? "#991b1b" : "#b45309",
                         border: "1px solid rgba(0,0,0,0.06)",
+                        textTransform: "capitalize",
                       }}
                     >
-                      {(selectedStudent.is_onboarded || selectedStudent.onboarded_at) ? "✓ Onboarded" : "Onboarding Required"}
-                    </span>
-                  )}
-                  <span
-                    style={{
-                      fontSize: "0.72rem",
-                      fontWeight: 700,
-                      padding: "0.25rem 0.65rem",
-                      borderRadius: "20px",
-                      background: selectedStudent.status === "matched" ? "#d1fae5" : selectedStudent.status === "completed" ? "#e0f2fe" : selectedStudent.status === "cancelled" ? "#fee2e2" : "#fef3c7",
-                      color: selectedStudent.status === "matched" ? "#065f46" : selectedStudent.status === "completed" ? "#0369a1" : selectedStudent.status === "cancelled" ? "#991b1b" : "#b45309",
-                      border: "1px solid rgba(0,0,0,0.06)",
-                      textTransform: "capitalize",
-                    }}
-                  >
-                    {selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Contact Information */}
-              <div>
-                <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", marginBottom: "0.5rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                  Contact Information
-                </h4>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: "0.65rem" }}>
-                  <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
-                    <Mail size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Parent / Guardian Email</div>
-                      <a href={(selectedStudent.guardian_email || selectedStudent.email) ? `mailto:${selectedStudent.guardian_email || selectedStudent.email}` : undefined} style={{ fontSize: "0.82rem", color: "#0f172a", fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>
-                        {selectedStudent.guardian_email || selectedStudent.email || "Not specified"}
-                      </a>
-                    </div>
-                  </div>
-
-                  <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
-                    <Phone size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Phone / WhatsApp</div>
-                      <a href={selectedStudent.phone ? `tel:${selectedStudent.phone}` : undefined} style={{ fontSize: "0.82rem", color: "#0f172a", fontWeight: 600, textDecoration: "none" }}>
-                        {selectedStudent.phone || "Not specified"}
-                      </a>
-                    </div>
-                  </div>
-
-                  <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
-                    <UserCheck size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Student Username</div>
-                      <div style={{ fontSize: "0.82rem", color: selectedStudent.username ? "#0f172a" : "#94a3b8", fontWeight: 600, fontFamily: selectedStudent.username ? "monospace" : "inherit", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {selectedStudent.username ? `@${selectedStudent.username}` : "Not assigned yet"}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Academic Subjects & Level */}
-              <div>
-                <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", marginBottom: "0.5rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                  Required Subjects &amp; Level
-                </h4>
-                <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.85rem 1rem", display: "flex", flexDirection: "column", gap: "0.65rem" }}>
-                  <div>
-                    <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 600, marginBottom: "0.3rem" }}>Selected Level / Classification:</div>
-                    <span style={{ fontSize: "0.78rem", background: "#f8fafc", color: "#1e293b", border: "1px solid #cbd5e1", padding: "0.25rem 0.75rem", borderRadius: "20px", fontWeight: 700 }}>
-                      🎓 {selectedStudent.level || "Standard Level"}
+                      {selectedStudent.status ? selectedStudent.status.replace("_", " ") : "Pending Match"}
                     </span>
                   </div>
-
-                  <div style={{ borderTop: "1px solid #f1f5f9", paddingTop: "0.6rem" }}>
-                    <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 600, marginBottom: "0.35rem" }}>Subjects:</div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
-                      {selectedStudent.subjects && selectedStudent.subjects.length > 0 ? (
-                        selectedStudent.subjects.map((sub: string) => (
-                          <span key={sub} style={{ fontSize: "0.75rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.2rem 0.6rem", borderRadius: "20px", fontWeight: 600 }}>
-                            ✓ {sub}
-                          </span>
-                        ))
-                      ) : (
-                        <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>No subjects specified</span>
-                      )}
-                    </div>
-                  </div>
                 </div>
-              </div>
 
-              {/* Assigned Tutors */}
-              <div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.5rem" }}>
-                  <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", textTransform: "uppercase", letterSpacing: "0.04em", margin: 0 }}>
-                    Assigned Tutor(s)
+                {/* Contact Information */}
+                <div>
+                  <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", marginBottom: "0.5rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                    Contact Information
                   </h4>
-                  {selectedStudent.assigned_tutors && selectedStudent.assigned_tutors.length > 0 && (
-                    <span style={{ fontSize: "0.68rem", background: "#d1fae5", color: "#065f46", padding: "0.15rem 0.55rem", borderRadius: "20px", fontWeight: 700 }}>
-                      {selectedStudent.assigned_tutors.length} assigned
-                    </span>
-                  )}
-                </div>
-
-                {!selectedStudent.assigned_tutors || selectedStudent.assigned_tutors.length === 0 ? (
-                  !(selectedStudent.is_onboarded || selectedStudent.onboarded_at) && selectedStudent.status !== "cancelled" ? (
-                    <div style={{ background: "#eef2ff", border: "1.5px dashed #818cf8", borderRadius: "10px", padding: "1.1rem", textAlign: "center" }}>
-                      <ShieldCheck size={24} color="#4f46e5" style={{ marginBottom: "0.35rem" }} />
-                      <div style={{ fontSize: "0.84rem", fontWeight: 800, color: "#312e81" }}>Step 1: Onboard Student &amp; Guardian First</div>
-                      <div style={{ fontSize: "0.75rem", color: "#4338ca", marginTop: "0.25rem", lineHeight: 1.45 }}>
-                        Please click <strong>Onboard Student &amp; Guardian</strong> (or <strong>Cancel Enrollment</strong>) below to activate portal credentials before assigning tutors or setting up timetables.
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: "0.65rem" }}>
+                    <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                      <Mail size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Parent / Guardian Email</div>
+                        <a href={(selectedStudent.guardian_email || selectedStudent.email) ? `mailto:${selectedStudent.guardian_email || selectedStudent.email}` : undefined} style={{ fontSize: "0.82rem", color: "#0f172a", fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>
+                          {selectedStudent.guardian_email || selectedStudent.email || "Not specified"}
+                        </a>
                       </div>
                     </div>
-                  ) : (
-                    <div style={{ background: "#fffbeb", border: "1px dashed #fcd34d", borderRadius: "10px", padding: "1rem", textAlign: "center" }}>
-                      <GraduationCap size={24} color="#d97706" style={{ marginBottom: "0.35rem", opacity: 0.6 }} />
-                      <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#b45309" }}>No tutor assigned yet</div>
-                      {selectedStudent.status !== "cancelled" && (
-                        <div style={{ fontSize: "0.72rem", color: "#92400e", marginTop: "0.2rem" }}>Use the <strong>Assign Tutor(s)</strong> button below to match this student.</div>
-                      )}
+
+                    <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                      <Phone size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Phone / WhatsApp</div>
+                        <a href={selectedStudent.phone ? `tel:${selectedStudent.phone}` : undefined} style={{ fontSize: "0.82rem", color: "#0f172a", fontWeight: 600, textDecoration: "none" }}>
+                          {selectedStudent.phone || "Not specified"}
+                        </a>
+                      </div>
                     </div>
-                  )
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
-                    {selectedStudent.assigned_tutors.map((tutor) => (
-                      <div key={tutor.id} style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "0.85rem 1rem", display: "flex", gap: "0.85rem", alignItems: "flex-start" }}>
-                        {/* Avatar */}
-                        <div style={{ width: "40px", height: "40px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "1rem", flexShrink: 0, boxShadow: "0 2px 8px rgba(13,148,136,0.25)" }}>
-                          {tutor.name?.charAt(0) || "T"}
-                        </div>
-                        {/* Details */}
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.2rem" }}>
-                            <span style={{ fontWeight: 800, fontSize: "0.88rem", color: "#0f172a" }}>{tutor.name}</span>
-                            {tutor.subject && (
-                              <span style={{ fontSize: "0.66rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.1rem 0.45rem", borderRadius: "20px", fontWeight: 700 }}>
-                                {tutor.subject}
-                              </span>
-                            )}
-                          </div>
-                          {tutor.qualification && (
-                            <div style={{ fontSize: "0.74rem", color: "#64748b", marginBottom: "0.2rem" }}>
-                              🎓 {tutor.qualification}
-                            </div>
-                          )}
-                          <div style={{ display: "flex", gap: "0.85rem", flexWrap: "wrap" }}>
-                            {tutor.email && (
-                              <a href={`mailto:${tutor.email}`} style={{ fontSize: "0.72rem", color: "#0d9488", fontWeight: 600, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                                <Mail size={11} /> {tutor.email}
-                              </a>
-                            )}
-                            {tutor.phone && (
-                              <a href={`tel:${tutor.phone}`} style={{ fontSize: "0.72rem", color: "#475569", fontWeight: 600, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                                <Phone size={11} /> {tutor.phone}
-                              </a>
-                            )}
-                          </div>
-                          {tutor.pivot_notes && (
-                            <div style={{ marginTop: "0.45rem", fontSize: "0.74rem", color: "#334155", background: "#f8fafc", borderLeft: "2px solid #20b2a4", padding: "0.35rem 0.6rem", borderRadius: "4px", lineHeight: 1.5 }}>
-                              📝 {tutor.pivot_notes}
-                            </div>
-                          )}
+
+                    <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.65rem 0.85rem", display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                      <UserCheck size={15} color="#20b2a4" style={{ flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 600 }}>Student Username</div>
+                        <div style={{ fontSize: "0.82rem", color: selectedStudent.username ? "#0f172a" : "#94a3b8", fontWeight: 600, fontFamily: selectedStudent.username ? "monospace" : "inherit", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {selectedStudent.username ? `@${selectedStudent.username}` : "Not assigned yet"}
                         </div>
                       </div>
-                    ))}
+                    </div>
                   </div>
-                )}
-              </div>
-
-              {/* Lesson & Progress Reports for Student */}
-              <div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.5rem" }}>
-                  <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", margin: 0, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                    Lesson &amp; Progress Reports ({studentReports.length})
-                  </h4>
-                  {studentReportsLoading && <span style={{ fontSize: "0.72rem", color: "#64748b" }}>Loading reports...</span>}
                 </div>
 
-                {studentReportsLoading ? (
-                  <div style={{ background: "#f8fafc", padding: "1.5rem", borderRadius: "8px", textAlign: "center", color: "#64748b", fontSize: "0.8rem" }}>
-                    Loading student reports...
-                  </div>
-                ) : studentReports.length === 0 ? (
-                  <div style={{ background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: "8px", padding: "1rem", textAlign: "center", color: "#64748b", fontSize: "0.8rem" }}>
-                    No lesson reports submitted for this student yet.
-                  </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
-                    {studentReports.map((sr) => (
-                      <div
-                        key={sr.id}
-                        style={{
-                          background: "#fff",
-                          border: "1px solid #e2e8f0",
-                          borderRadius: "8px",
-                          padding: "0.75rem 0.9rem",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "0.4rem",
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
-                          <div>
-                            <span style={{ fontWeight: 700, color: "#0f172a", fontSize: "0.82rem" }}>{sr.subject}</span>
-                            <span style={{ fontSize: "0.74rem", color: "#64748b", marginLeft: "0.5rem" }}>📅 {sr.date}</span>
-                            {sr.tutor?.name && <span style={{ fontSize: "0.74rem", color: "#0d9488", marginLeft: "0.5rem" }}>• Tutor: {sr.tutor.name}</span>}
-                          </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                            <span style={{ fontSize: "0.75rem", color: "#f59e0b", fontWeight: 700 }}>
-                              {"★".repeat(Math.min(5, Math.max(1, Number(sr.student_engagement) || 5)))} {sr.student_engagement}/5
+                {/* Academic Subjects & Level */}
+                <div>
+                  <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", marginBottom: "0.5rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                    Required Subjects &amp; Level
+                  </h4>
+                  <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "0.85rem 1rem", display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                    <div>
+                      <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 600, marginBottom: "0.3rem" }}>Selected Level / Classification:</div>
+                      <span style={{ fontSize: "0.78rem", background: "#f8fafc", color: "#1e293b", border: "1px solid #cbd5e1", padding: "0.25rem 0.75rem", borderRadius: "20px", fontWeight: 700 }}>
+                        🎓 {selectedStudent.level || "Standard Level"}
+                      </span>
+                    </div>
+
+                    <div style={{ borderTop: "1px solid #f1f5f9", paddingTop: "0.6rem" }}>
+                      <div style={{ fontSize: "0.68rem", color: "#94a3b8", fontWeight: 600, marginBottom: "0.35rem" }}>Subjects:</div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                        {selectedStudent.subjects && selectedStudent.subjects.length > 0 ? (
+                          selectedStudent.subjects.map((sub: string) => (
+                            <span key={sub} style={{ fontSize: "0.75rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.2rem 0.6rem", borderRadius: "20px", fontWeight: 600 }}>
+                              ✓ {sub}
                             </span>
-                            <button
-                              onClick={() => setSelectedReportDetail(sr)}
-                              style={{
-                                padding: "0.25rem 0.55rem",
-                                background: "#f0fdf9",
-                                border: "1px solid #99f6e4",
-                                color: "#0d9488",
-                                borderRadius: "4px",
-                                fontSize: "0.72rem",
-                                fontWeight: 700,
-                                cursor: "pointer",
-                              }}
-                            >
-                              Full Report
-                            </button>
-                          </div>
-                        </div>
-                        <div style={{ fontSize: "0.78rem", color: "#334155" }}>
-                          <span style={{ fontWeight: 600, color: "#475569" }}>Topics:</span> {sr.topics_covered}
-                        </div>
-                        {sr.notes_for_parents && (
-                          <div style={{ fontSize: "0.74rem", color: "#0369a1", background: "#f0f9ff", padding: "0.35rem 0.6rem", borderRadius: "4px" }}>
-                            💬 {sr.notes_for_parents}
-                          </div>
+                          ))
+                        ) : (
+                          <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>No subjects specified</span>
                         )}
                       </div>
-                    ))}
+                    </div>
                   </div>
-                )}
-              </div>
+                </div>
 
-              {/* Notes / Special Requests */}
-              <div>
-                <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", marginBottom: "0.5rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                  Notes &amp; Learning Preferences
-                </h4>
-                <div style={{ background: "#f8fafc", borderLeft: "3px solid #20b2a4", borderRadius: "8px", padding: "0.85rem 1rem", fontSize: "0.84rem", color: "#334155", lineHeight: 1.65 }}>
-                  {selectedStudent.notes || "No additional notes submitted with this registration."}
+                {/* Assigned Tutors */}
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.5rem" }}>
+                    <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", textTransform: "uppercase", letterSpacing: "0.04em", margin: 0 }}>
+                      Assigned Tutor(s)
+                    </h4>
+                    {selectedStudent.assigned_tutors && selectedStudent.assigned_tutors.length > 0 && (
+                      <span style={{ fontSize: "0.68rem", background: "#d1fae5", color: "#065f46", padding: "0.15rem 0.55rem", borderRadius: "20px", fontWeight: 700 }}>
+                        {selectedStudent.assigned_tutors.length} assigned
+                      </span>
+                    )}
+                  </div>
+
+                  {!selectedStudent.assigned_tutors || selectedStudent.assigned_tutors.length === 0 ? (
+                    !(selectedStudent.is_onboarded || selectedStudent.onboarded_at) && selectedStudent.status !== "cancelled" ? (
+                      <div style={{ background: "#eef2ff", border: "1.5px dashed #818cf8", borderRadius: "10px", padding: "1.1rem", textAlign: "center" }}>
+                        <ShieldCheck size={24} color="#4f46e5" style={{ marginBottom: "0.35rem" }} />
+                        <div style={{ fontSize: "0.84rem", fontWeight: 800, color: "#312e81" }}>Step 1: Onboard Student &amp; Guardian First</div>
+                        <div style={{ fontSize: "0.75rem", color: "#4338ca", marginTop: "0.25rem", lineHeight: 1.45 }}>
+                          Please click <strong>Onboard Student &amp; Guardian</strong> (or <strong>Cancel Enrollment</strong>) below to activate portal credentials before assigning tutors or setting up timetables.
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ background: "#fffbeb", border: "1px dashed #fcd34d", borderRadius: "10px", padding: "1rem", textAlign: "center" }}>
+                        <GraduationCap size={24} color="#d97706" style={{ marginBottom: "0.35rem", opacity: 0.6 }} />
+                        <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#b45309" }}>No tutor assigned yet</div>
+                        {selectedStudent.status !== "cancelled" && (
+                          <div style={{ fontSize: "0.72rem", color: "#92400e", marginTop: "0.2rem" }}>Use the <strong>Assign Tutor(s)</strong> button below to match this student.</div>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                      {selectedStudent.assigned_tutors.map((tutor) => (
+                        <div key={tutor.id} style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "0.85rem 1rem", display: "flex", gap: "0.85rem", alignItems: "flex-start" }}>
+                          {/* Avatar */}
+                          <div style={{ width: "40px", height: "40px", borderRadius: "50%", background: "linear-gradient(135deg,#20b2a4,#0d9488)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "1rem", flexShrink: 0, boxShadow: "0 2px 8px rgba(13,148,136,0.25)" }}>
+                            {tutor.name?.charAt(0) || "T"}
+                          </div>
+                          {/* Details */}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.2rem" }}>
+                              <span style={{ fontWeight: 800, fontSize: "0.88rem", color: "#0f172a" }}>{tutor.name}</span>
+                              {tutor.subject && (
+                                <span style={{ fontSize: "0.66rem", background: "#f0fdf9", color: "#0d9488", border: "1px solid #99f6e4", padding: "0.1rem 0.45rem", borderRadius: "20px", fontWeight: 700 }}>
+                                  {tutor.subject}
+                                </span>
+                              )}
+                            </div>
+                            {tutor.qualification && (
+                              <div style={{ fontSize: "0.74rem", color: "#64748b", marginBottom: "0.2rem" }}>
+                                🎓 {tutor.qualification}
+                              </div>
+                            )}
+                            <div style={{ display: "flex", gap: "0.85rem", flexWrap: "wrap" }}>
+                              {tutor.email && (
+                                <a href={`mailto:${tutor.email}`} style={{ fontSize: "0.72rem", color: "#0d9488", fontWeight: 600, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
+                                  <Mail size={11} /> {tutor.email}
+                                </a>
+                              )}
+                              {tutor.phone && (
+                                <a href={`tel:${tutor.phone}`} style={{ fontSize: "0.72rem", color: "#475569", fontWeight: 600, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
+                                  <Phone size={11} /> {tutor.phone}
+                                </a>
+                              )}
+                            </div>
+                            {tutor.pivot_notes && (
+                              <div style={{ marginTop: "0.45rem", fontSize: "0.74rem", color: "#334155", background: "#f8fafc", borderLeft: "2px solid #20b2a4", padding: "0.35rem 0.6rem", borderRadius: "4px", lineHeight: 1.5 }}>
+                                📝 {tutor.pivot_notes}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Lesson & Progress Reports for Student */}
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.5rem" }}>
+                    <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", margin: 0, textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                      Lesson &amp; Progress Reports ({studentReports.length})
+                    </h4>
+                    {studentReportsLoading && <span style={{ fontSize: "0.72rem", color: "#64748b" }}>Loading reports...</span>}
+                  </div>
+
+                  {studentReportsLoading ? (
+                    <div style={{ background: "#f8fafc", padding: "1.5rem", borderRadius: "8px", textAlign: "center", color: "#64748b", fontSize: "0.8rem" }}>
+                      Loading student reports...
+                    </div>
+                  ) : studentReports.length === 0 ? (
+                    <div style={{ background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: "8px", padding: "1rem", textAlign: "center", color: "#64748b", fontSize: "0.8rem" }}>
+                      No lesson reports submitted for this student yet.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                      {studentReports.map((sr) => (
+                        <div
+                          key={sr.id}
+                          style={{
+                            background: "#fff",
+                            border: "1px solid #e2e8f0",
+                            borderRadius: "8px",
+                            padding: "0.75rem 0.9rem",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "0.4rem",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                            <div>
+                              <span style={{ fontWeight: 700, color: "#0f172a", fontSize: "0.82rem" }}>{sr.subject}</span>
+                              <span style={{ fontSize: "0.74rem", color: "#64748b", marginLeft: "0.5rem" }}>📅 {sr.date}</span>
+                              {sr.tutor?.name && <span style={{ fontSize: "0.74rem", color: "#0d9488", marginLeft: "0.5rem" }}>• Tutor: {sr.tutor.name}</span>}
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                              <span style={{ fontSize: "0.75rem", color: "#f59e0b", fontWeight: 700 }}>
+                                {"★".repeat(Math.min(5, Math.max(1, Number(sr.student_engagement) || 5)))} {sr.student_engagement}/5
+                              </span>
+                              <button
+                                onClick={() => setSelectedReportDetail(sr)}
+                                style={{
+                                  padding: "0.25rem 0.55rem",
+                                  background: "#f0fdf9",
+                                  border: "1px solid #99f6e4",
+                                  color: "#0d9488",
+                                  borderRadius: "4px",
+                                  fontSize: "0.72rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Full Report
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ fontSize: "0.78rem", color: "#334155" }}>
+                            <span style={{ fontWeight: 600, color: "#475569" }}>Topics:</span> {sr.topics_covered}
+                          </div>
+                          {sr.notes_for_parents && (
+                            <div style={{ fontSize: "0.74rem", color: "#0369a1", background: "#f0f9ff", padding: "0.35rem 0.6rem", borderRadius: "4px" }}>
+                              💬 {sr.notes_for_parents}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Notes / Special Requests */}
+                <div>
+                  <h4 style={{ fontSize: "0.8rem", fontWeight: 700, color: "#374151", marginBottom: "0.5rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                    Notes &amp; Learning Preferences
+                  </h4>
+                  <div style={{ background: "#f8fafc", borderLeft: "3px solid #20b2a4", borderRadius: "8px", padding: "0.85rem 1rem", fontSize: "0.84rem", color: "#334155", lineHeight: 1.65 }}>
+                    {selectedStudent.notes || "No additional notes submitted with this registration."}
+                  </div>
                 </div>
               </div>
-            </div>
             )}
 
             {/* Assignments Tab */}
@@ -7148,10 +7220,10 @@ export default function AdminDashboard() {
                         a.status === "graded"
                           ? { bg: "#dcfce7", color: "#15803d", border: "#bbf7d0" }
                           : a.status === "submitted"
-                          ? { bg: "#fef3c7", color: "#b45309", border: "#fde68a" }
-                          : isOverdue
-                          ? { bg: "#fee2e2", color: "#dc2626", border: "#fca5a5" }
-                          : { bg: "#eff6ff", color: "#2563eb", border: "#bfdbfe" };
+                            ? { bg: "#fef3c7", color: "#b45309", border: "#fde68a" }
+                            : isOverdue
+                              ? { bg: "#fee2e2", color: "#dc2626", border: "#fca5a5" }
+                              : { bg: "#eff6ff", color: "#2563eb", border: "#bfdbfe" };
 
                       return (
                         <div
@@ -7399,12 +7471,12 @@ export default function AdminDashboard() {
                           act.type === "session"
                             ? "#0284c7"
                             : act.type === "assignment"
-                            ? "#20b2a4"
-                            : act.type === "report"
-                            ? "#8b5cf6"
-                            : act.type === "account"
-                            ? "#f59e0b"
-                            : "#64748b";
+                              ? "#20b2a4"
+                              : act.type === "report"
+                                ? "#8b5cf6"
+                                : act.type === "account"
+                                  ? "#f59e0b"
+                                  : "#64748b";
 
                         return (
                           <div key={act.id || idx} style={{ position: "relative" }}>
@@ -7506,6 +7578,18 @@ export default function AdminDashboard() {
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Monthly Reports Tab */}
+            {studentModalTab === "monthly_reports" && (
+              <div style={{ padding: "1.5rem" }}>
+                <AdminStudentMonthlyReportsTab
+                  studentId={selectedStudent.id}
+                  getBackendApiUrl={getBackendApiUrl}
+                  getAuthHeaders={getAuthHeaders}
+                  showToast={showToast}
+                />
               </div>
             )}
 
@@ -8123,10 +8207,10 @@ export default function AdminDashboard() {
                           const statusBadge = isRescheduled
                             ? { bg: "#fef3c7", color: "#b45309", border: "#fde68a", label: "Rescheduled" }
                             : isCompleted
-                            ? { bg: "#d1fae5", color: "#065f46", border: "#a7f3d0", label: "Completed" }
-                            : isCancelled
-                            ? { bg: "#fee2e2", color: "#991b1b", border: "#fecaca", label: "Cancelled" }
-                            : { bg: "#e0f2fe", color: "#0369a1", border: "#bae6fd", label: "Scheduled" };
+                              ? { bg: "#d1fae5", color: "#065f46", border: "#a7f3d0", label: "Completed" }
+                              : isCancelled
+                                ? { bg: "#fee2e2", color: "#991b1b", border: "#fecaca", label: "Cancelled" }
+                                : { bg: "#e0f2fe", color: "#0369a1", border: "#bae6fd", label: "Scheduled" };
 
                           return (
                             <div
@@ -8361,10 +8445,10 @@ export default function AdminDashboard() {
                         const pillColor = isCompleted
                           ? { bg: "#d1fae5", text: "#065f46" }
                           : isCancelled
-                          ? { bg: "#fee2e2", text: "#991b1b" }
-                          : isRescheduled
-                          ? { bg: "#fef3c7", text: "#b45309" }
-                          : { bg: "#e0f2fe", text: "#0369a1" };
+                            ? { bg: "#fee2e2", text: "#991b1b" }
+                            : isRescheduled
+                              ? { bg: "#fef3c7", text: "#b45309" }
+                              : { bg: "#e0f2fe", text: "#0369a1" };
 
                         return (
                           <div

@@ -39,6 +39,7 @@ import {
   Smile,
   Trash2,
   Edit3,
+  RotateCcw,
 } from "lucide-react";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import { API_ENDPOINTS } from "@/app/constants/endpoints";
@@ -269,6 +270,8 @@ type ChatMessage = {
   deleted_at?: string | null;
   sender: { id: number; name: string; role: string };
   reactions?: Record<string, number> | ChatReaction[] | { emoji: string; user_id: number }[];
+  send_status?: "sending" | "sent" | "failed";
+  retry_payload?: { body?: string; file?: File | null };
 };
 
 const statusStyle: Record<string, { bg: string; color: string; border: string }> = {
@@ -704,7 +707,12 @@ export default function StudentPortalDashboard() {
               : Array.isArray(data?.data)
                 ? data.data
                 : [];
-        setMessages(list);
+        setMessages((prev) => {
+          const pendingOrFailed = prev.filter(
+            (m) => m.conversation_id === convId && (m.send_status === "sending" || m.send_status === "failed")
+          );
+          return [...list, ...pendingOrFailed];
+        });
         fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MARK_READ(convId)}`, {
           method: "PATCH",
           headers: getAuthHeaders(),
@@ -964,42 +972,98 @@ export default function StudentPortalDashboard() {
     } catch { }
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConversation) return;
-    if (!messageBody.trim() && !messageFile) return;
-
-    setIsSendingMessage(true);
+  const deliverMessage = async (
+    convId: number,
+    tempId: number,
+    bodyText: string,
+    fileToSend: File | null
+  ) => {
     try {
       const baseUrl = getBackendApiUrl();
       const formData = new FormData();
-      if (messageBody.trim()) {
-        formData.append("body", messageBody.trim());
+      if (bodyText) {
+        formData.append("body", bodyText);
       }
-      if (messageFile) {
-        formData.append("attachment", messageFile);
+      if (fileToSend) {
+        formData.append("attachment", fileToSend);
       }
 
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(activeConversation.id)}`, {
+      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.MESSAGES(convId)}`, {
         method: "POST",
         headers: getAuthHeadersNoContentType(),
         body: formData,
       });
       if (res.ok) {
-        setMessageBody("");
-        setMessageFile(null);
-        fetchMessages(activeConversation.id, true);
+        const data = await res.json().catch(() => null);
+        const saved = data?.message || data?.data;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                  ...(saved && typeof saved === "object" ? saved : m),
+                  id: saved?.id ?? m.id,
+                  send_status: "sent",
+                  retry_payload: undefined,
+                }
+              : m
+          )
+        );
+        fetchMessages(convId, true);
         fetchConversations();
       } else {
-        const data = await res.json().catch(() => null);
-        showToast(data?.message || "Failed to send message.");
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+        );
       }
     } catch (err) {
       console.error("handleSendMessage error:", err);
-      showToast("Error sending message.");
-    } finally {
-      setIsSendingMessage(false);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, send_status: "failed" } : m))
+      );
     }
+  };
+
+  const handleSendMessage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeConversation) return;
+    const bodyText = messageBody.trim();
+    const fileToSend = messageFile;
+    if (!bodyText && !fileToSend) return;
+
+    const convId = activeConversation.id;
+    const tempId = -Date.now() - Math.floor(Math.random() * 1000);
+    const optimisticMsg: ChatMessage = {
+      id: tempId,
+      conversation_id: convId,
+      body: bodyText,
+      attachment_name: fileToSend?.name,
+      attachment_url: fileToSend ? URL.createObjectURL(fileToSend) : undefined,
+      created_at: new Date().toISOString(),
+      created_at_human: "Just now",
+      sender: {
+        id: student.id || 0,
+        name: student.student_name || "You",
+        role: "student",
+      },
+      send_status: "sending",
+      retry_payload: { body: bodyText, file: fileToSend },
+    };
+
+    setMessageBody("");
+    setMessageFile(null);
+    setMessages((prev) => [...prev, optimisticMsg]);
+    void deliverMessage(convId, tempId, bodyText, fileToSend);
+  };
+
+  const handleRetryMessage = (msg: ChatMessage) => {
+    const convId = msg.conversation_id || activeConversation?.id;
+    if (!convId) return;
+    const bodyText = msg.retry_payload?.body ?? msg.body ?? "";
+    const fileToSend = msg.retry_payload?.file ?? null;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, send_status: "sending" } : m))
+    );
+    void deliverMessage(convId, msg.id, bodyText, fileToSend);
   };
 
   const handleStartConversation = async (e: React.FormEvent) => {
@@ -2802,12 +2866,7 @@ export default function StudentPortalDashboard() {
                   {/* Conversation list */}
                   {/* Tutors and Conversation list */}
                   <div style={{ flex: 1, overflowY: "auto" }}>
-                    {loadingConversations && loadingChatContacts ? (
-                      <div style={{ padding: "2rem", textAlign: "center", color: "#64748b", fontSize: "0.8rem" }}>
-                        <div style={{ width: "20px", height: "20px", border: "2px solid #20b2a4", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.8s linear infinite", margin: "0 auto 0.5rem" }} />
-                        Loading tutors & chats…
-                      </div>
-                    ) : (() => {
+                    {(() => {
                       const contactList = chatContacts.length > 0
                         ? chatContacts
                         : assignedTutors.map((t) => ({
@@ -3079,11 +3138,7 @@ export default function StudentPortalDashboard() {
 
                       {/* Messages Thread Body */}
                       <div style={{ flex: 1, overflowY: "auto", padding: "1.25rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-                        {loadingMessages ? (
-                          <div style={{ textAlign: "center", padding: "2rem", color: "#64748b", fontSize: "0.82rem" }}>
-                            Loading message history…
-                          </div>
-                        ) : messages.length === 0 ? (
+                        {messages.length === 0 && !loadingMessages ? (
                           <div style={{ textAlign: "center", padding: "3rem 1rem", color: "#94a3b8" }}>
                             <MessageSquare size={32} style={{ margin: "0 auto 0.5rem", opacity: 0.5 }} />
                             <p style={{ fontSize: "0.85rem", margin: 0 }}>Start the conversation below</p>
@@ -3132,9 +3187,33 @@ export default function StudentPortalDashboard() {
                                   position: "relative",
                                 }}
                               >
-                                <span style={{ fontSize: "0.68rem", color: "#94a3b8", marginBottom: "0.2rem" }}>
-                                  {isMe ? "You" : msg.sender?.name} • {msg.created_at_human || new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                                  {msg.edited_at && <span style={{ marginLeft: "0.3rem", fontStyle: "italic" }}>(edited)</span>}
+                                <span style={{ fontSize: "0.68rem", color: "#94a3b8", marginBottom: "0.2rem", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                                  <span>
+                                    {isMe ? "You" : msg.sender?.name} • {msg.created_at_human || new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                  </span>
+                                  {msg.edited_at && <span style={{ fontStyle: "italic" }}>(edited)</span>}
+                                  {isMe && !isDeleted && (
+                                    msg.send_status === "sending" ? (
+                                      <span title="Sending..." style={{ display: "inline-flex", alignItems: "center", color: "#94a3b8" }}>
+                                        <Clock size={11} />
+                                      </span>
+                                    ) : msg.send_status === "failed" ? (
+                                      <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem", color: "#dc2626", fontWeight: 700 }}>
+                                        <span>Unsent</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRetryMessage(msg)}
+                                          style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#dc2626", borderRadius: "4px", padding: "0.05rem 0.35rem", fontSize: "0.66rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}
+                                        >
+                                          <RotateCcw size={10} /> Retry
+                                        </button>
+                                      </span>
+                                    ) : (
+                                      <span title="Sent" style={{ display: "inline-flex", alignItems: "center", color: "#0d9488" }}>
+                                        <Check size={12} />
+                                      </span>
+                                    )
+                                  )}
                                 </span>
 
                                 {/* Message Bubble */}
@@ -3396,7 +3475,7 @@ export default function StudentPortalDashboard() {
 
                           <button
                             type="submit"
-                            disabled={isSendingMessage || (!messageBody.trim() && !messageFile)}
+                            disabled={!messageBody.trim() && !messageFile}
                             className="action-btn"
                             style={{
                               background: "#20b2a4",
@@ -3404,9 +3483,10 @@ export default function StudentPortalDashboard() {
                               padding: "0.6rem 1rem",
                               fontSize: "0.85rem",
                               opacity: !messageBody.trim() && !messageFile ? 0.6 : 1,
+                              cursor: !messageBody.trim() && !messageFile ? "not-allowed" : "pointer",
                             }}
                           >
-                            <Send size={15} /> {isSendingMessage ? "Sending…" : "Send"}
+                            <Send size={15} /> Send
                           </button>
                         </div>
                       </form>

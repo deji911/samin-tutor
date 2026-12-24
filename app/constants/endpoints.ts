@@ -59,6 +59,11 @@ export const API_ENDPOINTS = {
     CHILDREN: "/api/parent/children",
     CHILD_REPORTS: (studentId: number | string) =>
       `/api/parent/children/${studentId}/reports`,
+    MONTHLY_REPORTS: "/api/parent/monthly-reports",
+    CHILD_MONTHLY_REPORTS: (studentId: number | string) =>
+      `/api/parent/children/${studentId}/monthly-reports`,
+    CHILD_MONTHLY_REPORT_BY_ID: (studentId: number | string, reportId: number | string) =>
+      `/api/parent/children/${studentId}/monthly-reports/${reportId}`,
     CHILD_ASSIGNMENTS: (studentId: number | string) =>
       `/api/parent/children/${studentId}/assignments`,
     CHILD_ATTENDANCE: (studentId: number | string) =>
@@ -93,6 +98,11 @@ export const API_ENDPOINTS = {
       `/api/tutor/sessions/${sessionId}/request-change`,
     STUDENT_REPORTS: (studentId: number | string) =>
       `/api/tutor/students/${studentId}/reports`,
+    STUDENT_MONTHLY_REPORTS: (studentId: number | string) =>
+      `/api/tutor/students/${studentId}/monthly-reports`,
+    MONTHLY_REPORTS: "/api/tutor/monthly-reports",
+    MONTHLY_REPORT_BY_ID: (reportId: number | string) =>
+      `/api/tutor/monthly-reports/${reportId}`,
     CHANGE_REQUESTS: "/api/tutor/change-requests",
     PAYOUTS: "/api/tutor/payouts",
     PROFILE_PHOTO: "/api/tutor/profile-photo",
@@ -135,6 +145,15 @@ export const API_ENDPOINTS = {
     TIMETABLE_SLOT: (slotId: number | string) => `/api/admin/timetable/${slotId}`,
     SESSION_BY_ID: (sessionId: number | string) => `/api/admin/sessions/${sessionId}`,
     REPORTS: "/api/admin/reports",
+    MONTHLY_REPORTS: "/api/admin/monthly-reports",
+    STUDENT_MONTHLY_REPORTS: (studentId: number | string) =>
+      `/api/admin/students/${studentId}/monthly-reports`,
+    MONTHLY_REPORT_BY_ID: (reportId: number | string) =>
+      `/api/admin/monthly-reports/${reportId}`,
+    MONTHLY_REPORT_PUBLISH: (reportId: number | string) =>
+      `/api/admin/monthly-reports/${reportId}/publish`,
+    MONTHLY_REPORT_UNPUBLISH: (reportId: number | string) =>
+      `/api/admin/monthly-reports/${reportId}/unpublish`,
     CHANGE_REQUESTS: "/api/admin/change-requests",
     CHANGE_REQUEST_BY_ID: (id: number | string) => `/api/admin/change-requests/${id}`,
     CHAT_CONVERSATIONS: "/api/admin/chat/conversations",
