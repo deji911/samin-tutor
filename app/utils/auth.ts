@@ -21,6 +21,7 @@ export interface AuthUser {
   role: "student" | "parent" | "tutor" | "admin" | "super_admin" | string;
   must_change_password?: boolean;
   phone?: string | null;
+  profile_photo_url?: string | null;
 }
 
 export const isAdminRole = (role?: string | null): boolean => {

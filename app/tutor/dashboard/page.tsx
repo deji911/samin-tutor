@@ -2596,12 +2596,28 @@ export default function TutorDashboard() {
               baseUrl
             );
             if (userObj) {
+              let existingPhoto: string | null = null;
+              if (typeof window !== "undefined") {
+                try {
+                  const rawStored = localStorage.getItem("samin_user");
+                  if (rawStored) {
+                    const parsed = JSON.parse(rawStored);
+                    existingPhoto = resolveTutorPhotoUrl(
+                      parsed?.tutor_profile?.profile_photo_url || parsed?.profile_photo_url,
+                      baseUrl
+                    );
+                  }
+                } catch {
+                  // ignore
+                }
+              }
+              const effectivePhoto = freshPhoto || existingPhoto || null;
               saveAuthSession({
-                user: freshPhoto
+                user: effectivePhoto
                   ? {
                       ...userObj,
-                      profile_photo_url: freshPhoto,
-                      tutor_profile: { ...(userObj.tutor_profile || {}), profile_photo_url: freshPhoto },
+                      profile_photo_url: effectivePhoto,
+                      tutor_profile: { ...(userObj.tutor_profile || {}), profile_photo_url: effectivePhoto },
                     }
                   : userObj,
                 must_change_password: userObj?.must_change_password,
