@@ -1420,15 +1420,9 @@ export default function Home() {
             {courses.map((c, i) => (
               <div key={i} className="course-card">
                 <Image src={c.img} alt={c.title} width={400} height={200} className="course-card-img" />
-                <div className="course-card-body">
+                <div className="course-card-body" style={{ paddingBottom: "1.25rem" }}>
                   <h3>{c.title}</h3>
                   <p>{c.desc}</p>
-                </div>
-                <div className="course-card-footer">
-                  <span className="course-price">{c.price} / hr</span>
-                  <span className="course-rating">
-                    <StarRow count={c.rating} /> ({c.votes} Reviews)
-                  </span>
                 </div>
               </div>
             ))}
