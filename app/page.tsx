@@ -245,6 +245,7 @@ export default function Home() {
   const [currentSlide, setCurrentSlide] = useState(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [activeFaq, setActiveFaq] = useState<number | null>(0);
+  const [comingSoonStore, setComingSoonStore] = useState<"Google Play" | "App Store" | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
@@ -1420,15 +1421,9 @@ export default function Home() {
             {courses.map((c, i) => (
               <div key={i} className="course-card">
                 <Image src={c.img} alt={c.title} width={400} height={200} className="course-card-img" />
-                <div className="course-card-body">
+                <div className="course-card-body" style={{ paddingBottom: "1.25rem" }}>
                   <h3>{c.title}</h3>
                   <p>{c.desc}</p>
-                </div>
-                <div className="course-card-footer">
-                  <span className="course-price">{c.price} / hr</span>
-                  <span className="course-rating">
-                    <StarRow count={c.rating} /> ({c.votes} Reviews)
-                  </span>
                 </div>
               </div>
             ))}
@@ -1999,14 +1994,30 @@ export default function Home() {
         <div className="container app-content">
           <h2>Access your lessons anytime, anywhere.</h2>
           <div className="app-badges">
-            <a href="#" className="app-badge" aria-label="Get it on Google Play">
+            <a
+              href="#app-coming-soon"
+              className="app-badge"
+              aria-label="Get it on Google Play"
+              onClick={(e) => {
+                e.preventDefault();
+                setComingSoonStore("Google Play");
+              }}
+            >
               <span style={{ fontSize: "1.8rem" }}>▶</span>
               <div className="app-badge-text">
                 <span>GET IT ON</span>
                 <span>Google Play</span>
               </div>
             </a>
-            <a href="#" className="app-badge" aria-label="Download on App Store">
+            <a
+              href="#app-coming-soon"
+              className="app-badge"
+              aria-label="Download on App Store"
+              onClick={(e) => {
+                e.preventDefault();
+                setComingSoonStore("App Store");
+              }}
+            >
               <span style={{ fontSize: "1.8rem" }}>📱</span>
               <div className="app-badge-text">
                 <span>Available on the</span>
@@ -3420,6 +3431,130 @@ export default function Home() {
                 </form>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Mobile App Coming Soon Dialog ── */}
+      {comingSoonStore && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="coming-soon-title"
+          onClick={() => setComingSoonStore(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.58)",
+            backdropFilter: "blur(4px)",
+            zIndex: 9999,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1rem",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#fff",
+              borderRadius: "18px",
+              width: "100%",
+              maxWidth: "420px",
+              padding: "1.75rem 1.5rem",
+              boxShadow: "0 24px 60px rgba(15, 23, 42, 0.28)",
+              border: "1px solid #e2e8f0",
+              textAlign: "center",
+              position: "relative",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setComingSoonStore(null)}
+              aria-label="Close dialog"
+              style={{
+                position: "absolute",
+                top: "0.9rem",
+                right: "0.9rem",
+                width: "30px",
+                height: "30px",
+                borderRadius: "50%",
+                border: "none",
+                background: "#f1f5f9",
+                color: "#475569",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <X size={16} />
+            </button>
+
+            <div
+              style={{
+                width: "56px",
+                height: "56px",
+                borderRadius: "14px",
+                background: "linear-gradient(135deg, #20b2a4, #0d9488)",
+                color: "#fff",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "1.6rem",
+                marginBottom: "0.85rem",
+                boxShadow: "0 8px 20px rgba(13, 148, 136, 0.28)",
+              }}
+            >
+              {comingSoonStore === "Google Play" ? "▶" : "📱"}
+            </div>
+
+            <div
+              style={{
+                display: "inline-block",
+                fontSize: "0.7rem",
+                fontWeight: 800,
+                textTransform: "uppercase",
+                letterSpacing: "0.06em",
+                color: "#0f766e",
+                background: "#f0fdfa",
+                border: "1px solid #99f6e4",
+                padding: "0.2rem 0.65rem",
+                borderRadius: "999px",
+                marginBottom: "0.65rem",
+              }}
+            >
+              Coming Soon
+            </div>
+
+            <h3
+              id="coming-soon-title"
+              style={{ fontSize: "1.2rem", fontWeight: 800, color: "#0f172a", margin: "0 0 0.45rem" }}
+            >
+              Samin Tutors on {comingSoonStore}
+            </h3>
+
+            <p style={{ fontSize: "0.86rem", color: "#64748b", lineHeight: 1.55, margin: "0 0 1.25rem" }}>
+              Our {comingSoonStore === "Google Play" ? "Android" : "iOS"} mobile app is currently in final testing and will be available soon. In the meantime, you can access all live lessons, homework, and reports directly from our web portal.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setComingSoonStore(null)}
+              style={{
+                width: "100%",
+                padding: "0.7rem 1rem",
+                borderRadius: "10px",
+                border: "none",
+                background: "linear-gradient(135deg, #20b2a4, #0d9488)",
+                color: "#fff",
+                fontSize: "0.86rem",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Got it
+            </button>
           </div>
         </div>
       )}

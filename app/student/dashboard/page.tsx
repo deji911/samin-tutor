@@ -44,7 +44,9 @@ import {
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import { API_ENDPOINTS } from "@/app/constants/endpoints";
 import { isDateInCurrentWeek } from "@/app/utils/lessonWindow";
-import { clearAuthSession, getRoleDashboardPath, saveAuthSession } from "@/app/utils/auth";
+import { clearAuthSession, getRoleDashboardPath, getStoredUser, saveAuthSession } from "@/app/utils/auth";
+import { disconnectEcho } from "@/app/utils/echo";
+import { useEchoChat } from "@/app/hooks/useEchoChat";
 
 /* ─── Types matching StudentPortalController responses ─────── */
 type StudentProfile = {
@@ -450,7 +452,8 @@ export default function StudentPortalDashboard() {
         if (Array.isArray(data?.upcoming_sessions)) setUpcomingSessions(data.upcoming_sessions);
         if (data?.stats) setStats(data.stats);
       } else if (res.status === 401) {
-        clearAuthSession();
+        disconnectEcho();
+    clearAuthSession();
         setIsAuthed(false);
         if (typeof window !== "undefined") {
           window.location.replace("/login");
@@ -961,17 +964,6 @@ export default function StudentPortalDashboard() {
     }
   };
 
-  const sendTypingSignal = async () => {
-    if (!activeConversation) return;
-    try {
-      const baseUrl = getBackendApiUrl();
-      await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.TYPING(activeConversation.id)}`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-      });
-    } catch { }
-  };
-
   const deliverMessage = async (
     convId: number,
     tempId: number,
@@ -1188,7 +1180,8 @@ export default function StudentPortalDashboard() {
               return;
             }
           } else if (res.status === 401) {
-            clearAuthSession();
+            disconnectEcho();
+    clearAuthSession();
             setIsAuthed(false);
             setInitialLoading(false);
             setChecking(false);
@@ -1233,6 +1226,23 @@ export default function StudentPortalDashboard() {
     void initStudentAuth();
   }, []);
 
+  const { sendTyping } = useEchoChat({
+    enabled: isAuthed,
+    conversationId: activeConversation?.id,
+    currentUserId: getStoredUser()?.id || null,
+    setMessages,
+    setTypingUsers,
+    onRefreshConversations: () => {
+      void fetchConversations();
+    },
+    onRefreshUnreadCount: () => {
+      void fetchChatUnreadCount();
+    },
+    onRefreshMessages: (convId) => {
+      void fetchMessages(convId, true);
+    },
+  });
+
   const handleLogout = async () => {
     setIsLoggingOut(true);
     const token = typeof window !== "undefined" ? localStorage.getItem("samin_auth_token") : null;
@@ -1249,6 +1259,7 @@ export default function StudentPortalDashboard() {
       }
     }
 
+    disconnectEcho();
     clearAuthSession();
     setIsAuthed(false);
     showToast("You have been signed out.");
@@ -3461,7 +3472,7 @@ export default function StudentPortalDashboard() {
                             value={messageBody}
                             onChange={(e) => {
                               setMessageBody(e.target.value);
-                              sendTypingSignal();
+                              if (e.target.value.trim()) sendTyping();
                             }}
                             style={{
                               flex: 1,

@@ -37,6 +37,8 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { getBackendApiUrl, clearAuthSession, getRoleDashboardPath } from "../../utils/auth";
+import { disconnectEcho } from "@/app/utils/echo";
+import { useEchoChat } from "@/app/hooks/useEchoChat";
 import { API_ENDPOINTS } from "../../constants/endpoints";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import EnrollChildModal, { EnrolledChildResponse } from "@/components/parent/EnrollChildModal";
@@ -392,6 +394,7 @@ export default function ParentDashboard() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [messageBody, setMessageBody] = useState("");
+  const [typingUsers, setTypingUsers] = useState<{ user_id: number; name: string }[]>([]);
   const [messageFile, setMessageFile] = useState<File | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
@@ -513,7 +516,8 @@ export default function ParentDashboard() {
       if (dashboardRes.ok) {
         dashboardData = await dashboardRes.json();
       } else if (dashboardRes.status === 401) {
-        clearAuthSession();
+        disconnectEcho();
+    clearAuthSession();
         router.push("/login");
         return;
       }
@@ -521,7 +525,8 @@ export default function ParentDashboard() {
       if (childrenRes.ok) {
         childrenData = await childrenRes.json();
       } else if (childrenRes.status === 401) {
-        clearAuthSession();
+        disconnectEcho();
+    clearAuthSession();
         router.push("/login");
         return;
       }
@@ -1138,6 +1143,7 @@ export default function ParentDashboard() {
         });
       } catch { }
     }
+    disconnectEcho();
     clearAuthSession();
     if (typeof window !== "undefined") {
       window.location.replace("/login");
@@ -1269,6 +1275,23 @@ export default function ParentDashboard() {
       if (!silent) setLoadingMessages(false);
     }
   };
+
+  const { sendTyping } = useEchoChat({
+    enabled: Boolean(parentUser),
+    conversationId: activeConversation?.id,
+    currentUserId: parentUser?.id || null,
+    setMessages,
+    setTypingUsers,
+    onRefreshConversations: () => {
+      void fetchConversations();
+    },
+    onRefreshUnreadCount: () => {
+      void fetchUnreadCount();
+    },
+    onRefreshMessages: (convId) => {
+      void fetchMessages(convId, true);
+    },
+  });
 
   const deliverMessage = async (
     convId: number,
@@ -1868,6 +1891,10 @@ export default function ParentDashboard() {
       <style>{`
         @keyframes spin {
           to { transform: rotate(360deg); }
+        }
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.35; }
         }
         .spin {
           animation: spin 0.9s linear infinite;
@@ -5053,16 +5080,27 @@ export default function ParentDashboard() {
                       </div>
                     )}
 
+                    {/* Typing Indicator */}
+                    {typingUsers.length > 0 && (
+                      <div style={{ fontSize: "0.72rem", color: "#0d9488", fontStyle: "italic", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                        <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: "#20b2a4", display: "inline-block", animation: "pulse 1s infinite" }} />
+                        <span>{typingUsers.map((u) => u.name).join(", ")} {typingUsers.length === 1 ? "is" : "are"} typing…</span>
+                      </div>
+                    )}
+
                     <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                       <input
                         type="text"
                         placeholder="Type a message to tutor or admin..."
                         value={isEditingMessage ? editingMessageText : messageBody}
-                        onChange={(e) =>
-                          isEditingMessage
-                            ? setEditingMessageText(e.target.value)
-                            : setMessageBody(e.target.value)
-                        }
+                        onChange={(e) => {
+                          if (isEditingMessage) {
+                            setEditingMessageText(e.target.value);
+                          } else {
+                            setMessageBody(e.target.value);
+                            if (e.target.value.trim()) sendTyping();
+                          }
+                        }}
                         style={{
                           flex: 1,
                           padding: "0.52rem 0.8rem",
