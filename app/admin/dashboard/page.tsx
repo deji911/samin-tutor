@@ -57,6 +57,8 @@ import {
 import { QUALIFICATIONS_LIST } from "../../constants/qualifications";
 import { API_ENDPOINTS } from "../../constants/endpoints";
 import { clearAuthSession, getRoleDashboardPath, isAdminRole, saveAuthSession } from "../../utils/auth";
+import { disconnectEcho } from "@/app/utils/echo";
+import { useEchoChat } from "@/app/hooks/useEchoChat";
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import LinkParentModal from "@/components/admin/LinkParentModal";
 import AdminMonthlyReportsSection, { AdminStudentMonthlyReportsTab } from "@/components/admin/AdminMonthlyReportsSection";
@@ -840,6 +842,7 @@ export default function AdminDashboard() {
   const [selectedAdminConv, setSelectedAdminConv] = useState<AdminChatConversation | null>(null);
   const [adminConvMessages, setAdminConvMessages] = useState<AdminChatMessage[]>([]);
   const [adminConvLoading, setAdminConvLoading] = useState(false);
+  const [adminTypingUsers, setAdminTypingUsers] = useState<{ user_id: number; name: string }[]>([]);
 
   // Admin Chat Contacts & Messaging State (GET /api/admin/chat/contacts & POST /api/admin/chat/broadcast)
   const [showAdminContactsModal, setShowAdminContactsModal] = useState(false);
@@ -932,7 +935,8 @@ export default function AdminDashboard() {
         return true;
       } else if (res.status === 401) {
         console.warn("Session expired or token invalid from GET /api/user");
-        clearAuthSession();
+        disconnectEcho();
+    clearAuthSession();
         setCurrentUser(null);
         setIsAuthed(false);
         return false;
@@ -2336,7 +2340,8 @@ export default function AdminDashboard() {
       }
 
       if (!token) {
-        clearAuthSession();
+        disconnectEcho();
+    clearAuthSession();
         setIsAuthed(false);
         setInitialLoading(false);
         setChecking(false);
@@ -2899,6 +2904,20 @@ export default function AdminDashboard() {
     }
   }, [activeTab, isAuthed, changeRequestsStatusFilter]);
 
+  const { sendTyping: sendAdminTyping } = useEchoChat({
+    enabled: isAuthed,
+    conversationId: selectedAdminConv?.id,
+    currentUserId: currentUser?.id || null,
+    setMessages: setAdminConvMessages,
+    setTypingUsers: setAdminTypingUsers,
+    onRefreshConversations: () => {
+      void fetchAdminChatConversations(adminChatsPage);
+    },
+    onRefreshMessages: (convId) => {
+      void fetchAdminChatConvDetail(convId);
+    },
+  });
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3500);
@@ -2920,6 +2939,7 @@ export default function AdminDashboard() {
       }
     }
 
+    disconnectEcho();
     clearAuthSession();
     if (typeof window !== "undefined") {
       window.location.replace("/login");
@@ -5979,12 +5999,23 @@ export default function AdminDashboard() {
                           </div>
                         )}
 
+                        {/* Typing Indicator */}
+                        {adminTypingUsers.length > 0 && (
+                          <div style={{ fontSize: "0.72rem", color: "#0d9488", fontStyle: "italic", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                            <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: "#20b2a4", display: "inline-block", animation: "pulse 1s infinite" }} />
+                            <span>{adminTypingUsers.map((u) => u.name).join(", ")} {adminTypingUsers.length === 1 ? "is" : "are"} typing…</span>
+                          </div>
+                        )}
+
                         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                           <input
                             type="text"
                             placeholder="Send a direct message in this thread as Admin..."
                             value={adminReplyText}
-                            onChange={(e) => setAdminReplyText(e.target.value)}
+                            onChange={(e) => {
+                              setAdminReplyText(e.target.value);
+                              if (e.target.value.trim()) sendAdminTyping();
+                            }}
                             style={{
                               flex: 1,
                               padding: "0.5rem 0.85rem",

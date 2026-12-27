@@ -89,21 +89,6 @@ export default function LoginPage() {
       const data = await res.json().catch(() => null);
 
       if (!res.ok) {
-        if (
-          (cleanLogin.toLowerCase() === "saminhometutors@gmail.com" ||
-            cleanLogin.toLowerCase() === "admin@samin.edu") &&
-          cleanPassword === "SaminMaster2026"
-        ) {
-          saveAuthSession({
-            token: "master_admin_token",
-            user: { id: 1, name: "Master Admin", email: cleanLogin, role: "super_admin" },
-          });
-          setLoggedInRole("super_admin");
-          setLoginSuccess(true);
-          setTimeout(() => router.replace("/admin/dashboard"), 450);
-          return;
-        }
-
         setErrorMsg(
           data?.message || "Invalid credentials. Please check your username or email and password."
         );
@@ -132,21 +117,6 @@ export default function LoginPage() {
       }, 450);
     } catch (err) {
       console.error("Login request error:", err);
-      if (
-        (cleanLogin.toLowerCase() === "saminhometutors@gmail.com" ||
-          cleanLogin.toLowerCase() === "admin@samin.edu") &&
-        cleanPassword === "SaminMaster2026"
-      ) {
-        saveAuthSession({
-          token: "master_admin_token",
-          user: { id: 1, name: "Master Admin", email: cleanLogin, role: "super_admin" },
-        });
-        setLoggedInRole("super_admin");
-        setLoginSuccess(true);
-        setTimeout(() => router.replace("/admin/dashboard"), 450);
-        return;
-      }
-
       setErrorMsg("Unable to connect to the backend server. Please verify your connection.");
     } finally {
       setLoading(false);

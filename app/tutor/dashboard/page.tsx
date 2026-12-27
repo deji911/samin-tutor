@@ -54,7 +54,9 @@ import {
 import NotificationEnvelope from "@/components/NotificationEnvelope";
 import { API_ENDPOINTS } from "@/app/constants/endpoints";
 import { isDateInCurrentWeek } from "@/app/utils/lessonWindow";
-import { clearAuthSession, getRoleDashboardPath, saveAuthSession } from "@/app/utils/auth";
+import { clearAuthSession, getRoleDashboardPath, getStoredUser, saveAuthSession } from "@/app/utils/auth";
+import { disconnectEcho } from "@/app/utils/echo";
+import { useEchoChat } from "@/app/hooks/useEchoChat";
 
 /* ─── Types based on API responses ────────────────────────── */
 type TutorProfile = {
@@ -1340,7 +1342,8 @@ export default function TutorDashboard() {
         if (Array.isArray(data.upcoming_sessions)) setUpcomingSessions(data.upcoming_sessions);
       } else if (res.status === 401) {
         console.warn("Unauthorized /api/tutor/dashboard");
-        clearAuthSession();
+        disconnectEcho();
+    clearAuthSession();
         setIsAuthed(false);
         if (typeof window !== "undefined") {
           window.location.replace("/login");
@@ -2001,31 +2004,6 @@ export default function TutorDashboard() {
     }
   };
 
-  const sendTypingSignal = async () => {
-    if (!activeConversation) return;
-    try {
-      const baseUrl = getBackendApiUrl();
-      await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.TYPING(activeConversation.id)}`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-      });
-    } catch { }
-  };
-
-  const pollTypingUsers = async (convId: number) => {
-    try {
-      const baseUrl = getBackendApiUrl();
-      const res = await fetch(`${baseUrl}${API_ENDPOINTS.CHAT.TYPING(convId)}`, {
-        headers: getAuthHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const typingList = Array.isArray(data?.typing) ? data.typing : [];
-        setTypingUsers(typingList.filter((u: any) => u.user_id !== tutorProfile?.id));
-      }
-    } catch { }
-  };
-
   const deliverMessage = async (
     convId: number,
     tempId: number,
@@ -2571,6 +2549,23 @@ export default function TutorDashboard() {
     }
   };
 
+  const { sendTyping } = useEchoChat({
+    enabled: isAuthed,
+    conversationId: activeConversation?.id,
+    currentUserId: getStoredUser()?.id || null,
+    setMessages,
+    setTypingUsers,
+    onRefreshConversations: () => {
+      void fetchConversations();
+    },
+    onRefreshUnreadCount: () => {
+      void fetchChatUnreadCount();
+    },
+    onRefreshMessages: (convId) => {
+      void fetchMessages(convId, true);
+    },
+  });
+
   /* ── Auth checking & initial load ── */
   useEffect(() => {
     const initTutorAuth = async () => {
@@ -2666,7 +2661,8 @@ export default function TutorDashboard() {
               }
             }
           } else if (res.status === 401) {
-            clearAuthSession();
+            disconnectEcho();
+    clearAuthSession();
             setIsAuthed(false);
             setInitialLoading(false);
             setChecking(false);
@@ -2750,6 +2746,7 @@ export default function TutorDashboard() {
       }
     }
 
+    disconnectEcho();
     clearAuthSession();
     if (typeof window !== "undefined") {
       window.location.replace("/login");
@@ -6227,7 +6224,7 @@ export default function TutorDashboard() {
                                 value={messageBody}
                                 onChange={(e) => {
                                   setMessageBody(e.target.value);
-                                  sendTypingSignal();
+                                  if (e.target.value.trim()) sendTyping();
                                 }}
                                 style={{
                                   flex: 1,

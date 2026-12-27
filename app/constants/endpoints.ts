@@ -42,6 +42,7 @@ export const API_ENDPOINTS = {
     TYPING: (conversationId: number | string) =>
       `/api/chat/conversations/${conversationId}/typing`,
     UNREAD_COUNT: "/api/chat/unread-count",
+    BROADCASTING_AUTH: "/api/broadcasting/auth",
   },
 
   SESSIONS: {
