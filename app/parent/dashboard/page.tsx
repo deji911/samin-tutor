@@ -674,8 +674,8 @@ export default function ParentDashboard() {
         ]);
       }
     } catch (err) {
-      console.error("fetchParentPortalData error:", err);
-      setDashboardError("Network error while loading guardian portal data.");
+      console.warn("fetchParentPortalData error:", err);
+      setDashboardError("Unable to reach the backend server. Please verify the API server and CORS settings.");
     } finally {
       setLoading(false);
       setRefreshing(false);
