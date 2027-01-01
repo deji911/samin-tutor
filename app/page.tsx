@@ -76,7 +76,7 @@ const heroSlides = [
 const courses = [
   {
     img: "/images/hero-student.jpg",
-    title: "GCSE Mathematics & Science Mastery",
+    title: "GCSE Subject Mastery",
     desc: "Intensive 1-on-1 sessions with subject specialists covering all GCSE exam boards — AQA, Edexcel, OCR.",
     price: "£40",
     rating: 4.9,
@@ -84,8 +84,8 @@ const courses = [
   },
   {
     img: "/images/hero-lecture.jpg",
-    title: "A-Level Physics & Maths Specialist",
-    desc: "Advanced tutoring for A-Level students targeting A/A* grades, including Mechanics and Further Maths.",
+    title: "A-Level Subject Specialist",
+    desc: "Advanced tutoring for A-Level students targeting A/A* grades in all subjects.",
     price: "£48",
     rating: 4.8,
     votes: 94,
@@ -101,15 +101,15 @@ const courses = [
   {
     img: "/images/tutor-2.jpg",
     title: "Primary School Fundamentals",
-    desc: "Building strong foundations in Literacy and Numeracy for Reception through Year 6 students.",
+    desc: "Building strong foundations in Literacy, Numeracy, and Science for Reception through Year 6 students.",
     price: "£32",
     rating: 4.9,
     votes: 112,
   },
   {
     img: "/images/tutor-3.jpg",
-    title: "Canadian Curriculum Support",
-    desc: "Ontario & BC curriculum aligned tutoring for all grades, including IB and AP programmes.",
+    title: "Canadian & US Curriculum Support",
+    desc: "Ontario, BC & US curriculum aligned tutoring for all grades, including IB, AP, and UCAT preparation.",
     price: "CAD 55",
     rating: 4.8,
     votes: 63,
@@ -163,10 +163,9 @@ const initialApplicants: PendingApplicant[] = [];
 
 const stats = [
   { icon: "📚", number: "47+", label: "Free Resources" },
-  { icon: "👩‍🏫", number: "105", label: "Expert Tutors" },
-  { icon: "💡", number: "5k+", label: "Students Helped" },
+  { icon: "👩‍🏫", number: "31", label: "Expert Tutors" },
+  { icon: "💡", number: "50+", label: "Students Helped" },
   { icon: "😊", number: "98%", label: "Satisfaction Rate" },
-  { icon: "🏆", number: "21", label: "Awards Won" },
 ];
 
 
@@ -227,6 +226,9 @@ const availableSubjects = [
   "Economic",
   "Geography",
   "Computer science",
+  "Verbal Reasoning",
+  "Non-Verbal Reasoning",
+  "Statistics",
 ];
 
 const availableLevels = [
@@ -1336,6 +1338,54 @@ export default function Home() {
         {heroSlides.map((slide, i) => (
           <div key={i} className={`hero-slide ${i === currentSlide ? "active" : ""}`}>
             <Image src={slide.img} alt={slide.alt} fill style={{ objectFit: "cover", filter: "brightness(0.5)" }} priority={i === 0} />
+            {i === 0 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  zIndex: 1,
+                  pointerEvents: "none",
+                  display: "flex",
+                  alignItems: "flex-end",
+                  justifyContent: "flex-end",
+                  padding: "1.5rem 2rem",
+                }}
+              >
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.55rem",
+                    padding: "0.45rem 0.9rem",
+                    borderRadius: "999px",
+                    background: "rgba(15, 23, 42, 0.35)",
+                    border: "1px solid rgba(255, 255, 255, 0.22)",
+                    backdropFilter: "blur(4px)",
+                    opacity: 0.72,
+                  }}
+                >
+                  <Image
+                    src="/images/samin_logo.jpeg"
+                    alt=""
+                    width={24}
+                    height={24}
+                    style={{ borderRadius: "50%", objectFit: "cover" }}
+                  />
+                  <span
+                    style={{
+                      color: "#ffffff",
+                      fontSize: "0.78rem",
+                      fontWeight: 800,
+                      letterSpacing: "0.14em",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    Samin Home Tutors
+                  </span>
+                </div>
+              </div>
+            )}
             <div className="hero-content">
               <h1>{slide.title}</h1>
               <p>{slide.sub}</p>
@@ -1415,7 +1465,7 @@ export default function Home() {
         <div className="container">
           <div className="section-header">
             <h2>Our Tutoring Programmes</h2>
-            <p>Hand-picked subject specialists from Oxford, Cambridge, Imperial and other top universities, delivering live 1-on-1 sessions tailored to your child&apos;s exact needs.</p>
+            <p>Learn from carefully selected tutors with a strong and proven teaching experience through engaging lessons structured to your learning goals and academic needs.</p>
           </div>
           <div className="grid-3" style={{ marginBottom: "2rem" }}>
             {courses.map((c, i) => (
