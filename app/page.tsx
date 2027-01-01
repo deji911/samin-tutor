@@ -1489,49 +1489,50 @@ export default function Home() {
       {/* ── Features / Why Us ── */}
       <section className="features-section" id="features">
         <div className="container">
-          <div className="two-col-layout">
-            {/* Left: image with play overlay */}
-            <div className="col-img">
-              <Image
-                src="/images/hero-lecture.jpg"
-                alt="Samin virtual classroom"
-                width={580}
-                height={362}
-                className="video-thumb"
-              />
-              <div className="play-btn" role="button" aria-label="Watch intro video">
-                <div className="play-icon">▶</div>
-              </div>
-            </div>
+          <div className="section-header" style={{ maxWidth: "700px", margin: "0 auto 2.25rem", textAlign: "center" }}>
+            <h2>Why Choose Samin Home Tutors?</h2>
+            <p>
+              We deliver engaging, interactive 1-on-1 online classes paired with a warm, supportive teaching style to help every student build confidence and thrive from home.
+            </p>
+          </div>
 
-            {/* Right: feature list */}
-            <div>
-              <div style={{ marginBottom: "1.5rem" }}>
-                <h2 style={{ fontSize: "1.8rem", fontWeight: 700, color: "var(--dark)", marginBottom: "0.75rem" }}>
-                  Why Choose Samin Home Tutors?
-                </h2>
-                <p style={{ color: "var(--text-muted)", lineHeight: 1.7 }}>
-                  We deliver engaging, interactive 1-on-1 online classes paired with a warm, supportive teaching style to help every student build confidence and thrive from home.
-                </p>
-              </div>
-              <div className="features-list">
-                {[
-                  { icon: <TrendingUp size={22} />, title: "Highest Rated", desc: "Consistently rated 4.9/5 by families across Canada, USA and the UK." },
-                  { icon: <Video size={22} />, title: "Live Online Training", desc: "100% interactive HD sessions — not pre-recorded. Real tutors, real time." },
-                  { icon: <BookOpen size={22} />, title: "Large Resource Library", desc: "Access to 500+ past papers, revision notes, and mock exams included free." },
-                  { icon: <ShieldCheck size={22} />, title: "Verified & DBS Checked", desc: "Every tutor is background-checked, interview-assessed and test-approved." },
-                  { icon: <Lightbulb size={22} />, title: "Personalised Learning Plans", desc: "Your child gets a bespoke roadmap built around their goals and schedule." },
-                ].map((f, i) => (
-                  <div key={i} className="feature-item">
-                    <div className="feature-icon">{f.icon}</div>
-                    <div>
-                      <h4>{f.title}</h4>
-                      <p>{f.desc}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+          <div
+            className="col-img"
+            style={{
+              maxWidth: "660px",
+              margin: "0 auto 2.5rem",
+              borderRadius: "14px",
+              overflow: "hidden",
+              boxShadow: "0 14px 34px rgba(15, 23, 42, 0.12)",
+            }}
+          >
+            <Image
+              src="/images/hero-lecture.jpg"
+              alt="Samin virtual classroom"
+              width={660}
+              height={412}
+              className="video-thumb"
+              style={{ borderRadius: "14px" }}
+            />
+            <div className="play-btn" role="button" aria-label="Watch intro video" style={{ borderRadius: "14px" }}>
+              <div className="play-icon">▶</div>
             </div>
+          </div>
+
+          <div className="features-centered-grid">
+            {[
+              { icon: <TrendingUp size={24} />, title: "Highest Rated", desc: "Consistently rated 4.9/5 by families across Canada, USA and the UK." },
+              { icon: <Video size={24} />, title: "Live Online Training", desc: "100% interactive HD sessions — not pre-recorded. Real tutors, real time." },
+              { icon: <BookOpen size={24} />, title: "Large Resource Library", desc: "Access to 500+ past papers, revision notes, and mock exams included free." },
+              { icon: <ShieldCheck size={24} />, title: "Verified & DBS Checked", desc: "Every tutor is background-checked, interview-assessed and test-approved." },
+              { icon: <Lightbulb size={24} />, title: "Personalised Learning Plans", desc: "Your child gets a bespoke roadmap built around their goals and schedule." },
+            ].map((f, i) => (
+              <div key={i} className="feature-card-centered">
+                <div className="feature-icon">{f.icon}</div>
+                <h4>{f.title}</h4>
+                <p>{f.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
